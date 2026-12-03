@@ -21,6 +21,16 @@ public class Caballero extends Personaje {
     private boolean seMovioEnEsteFrame = false;
     private boolean bloqueando = false;
 
+    // Habilidad Especial: Inmunidad Divina
+    private static final double DURACION_INMUNIDAD_DIVINA = 30.0;
+    private int bajasParaEspecial = 7;
+    private int bajasEspecialActuales = 0;
+    private boolean inmunidadDivinaActiva = false;
+    private double tiempoInmunidadDivina = 0.0;
+    private double temporizadorDanioDivino = 0.0;
+    private boolean eventoActivacionDivina = false;
+    private boolean eventoPulsoDanioDivino = false;
+
     // Variables de animación y vida visual
     private double cicloCaminata = 0.0;
     private double tiempoIdle = 0.0;
@@ -50,21 +60,65 @@ public class Caballero extends Personaje {
         return vidaActual - vidaAntes;
     }
 
+    // Suma progreso a Inmunidad Divina solo si NO está activada
+    public void registrarBajaEnemigo() {
+        if (!inmunidadDivinaActiva && bajasEspecialActuales < bajasParaEspecial) {
+            bajasEspecialActuales++;
+            if (bajasEspecialActuales == bajasParaEspecial) {
+                mostrarMensaje("¡INMUNIDAD DIVINA LISTA! Pulsa [E]");
+            }
+        }
+    }
+
+    public void activarInmunidadDivina() {
+        if (!estaVivo() || inmunidadDivinaActiva) return;
+
+        if (bajasEspecialActuales < bajasParaEspecial) {
+            mostrarMensaje("Inmunidad Divina: " + bajasEspecialActuales + " / " + bajasParaEspecial + " bajas");
+            return;
+        }
+
+        inmunidadDivinaActiva = true;
+        tiempoInmunidadDivina = DURACION_INMUNIDAD_DIVINA;
+        temporizadorDanioDivino = 0.0;
+        bajasEspecialActuales = 0;
+        bajasParaEspecial++; // Aumenta en +1 enemigo derrotado para el siguiente uso
+        eventoActivacionDivina = true;
+        mostrarMensaje("¡INMUNIDAD DIVINA ACTIVADA! (30s)");
+    }
+
+    private int calcularDanioCaballero(int danioBase) {
+        if (!inmunidadDivinaActiva) {
+            return calcularDanio(danioBase);
+        }
+        // Durante Inmunidad Divina: X10 probabilidad de crítico y X2 de daño total
+        boolean critico = false;
+        for (int i = 0; i < 10; i++) {
+            if (calcularDanio(danioBase) > danioBase) {
+                critico = true;
+                break;
+            }
+        }
+        int danioConCritico = critico ? (danioBase * 2) : danioBase;
+        return danioConCritico * 2;
+    }
+
+    public double getTiempoCargaRequerido() {
+        return inmunidadDivinaActiva ? 0.5 : 2.0;
+    }
+
     public void mover(double avance, double lateral, double camYaw, double deltaTiempo) {
         if (avance != 0 || lateral != 0) {
             seMovioEnEsteFrame = true;
 
-            // Si se mueve mientras cargaba el ataque pesado, se reinicia la carga,
-            // pero mantiene botonAtaquePresionado para poder lanzar el ataque normal
             if (cargandoAtaque || tiempoCarga > 0.0) {
-                if (tiempoCarga > 0.30) {
+                if (tiempoCarga > 0.25) {
                     mostrarMensaje("Carga pesada cancelada al moverte");
                 }
                 cargandoAtaque = false;
                 tiempoCarga = 0.0;
             }
 
-            // Dirección de movimiento relativa a la cámara
             double moveX = Math.sin(camYaw) * avance + Math.cos(camYaw) * lateral;
             double moveZ = Math.cos(camYaw) * avance - Math.sin(camYaw) * lateral;
             double longitud = Math.hypot(moveX, moveZ);
@@ -110,6 +164,11 @@ public class Caballero extends Personaje {
 
     @Override
     public void recibirDanio(int cantidad) {
+        // Inmortalidad absoluta durante Inmunidad Divina
+        if (inmunidadDivinaActiva) {
+            return;
+        }
+
         if (bloqueando && resistenciaActual > 0) {
             int danioBloqueado = (int) (cantidad * 0.8);
             double costeStamina = danioBloqueado * 0.5;
@@ -133,11 +192,29 @@ public class Caballero extends Personaje {
     public void actualizar(double deltaTiempo) {
         tiempoIdle += deltaTiempo;
 
-        // 1. Control de carga del ataque pesado (solo acumula si mantiene el botón SIN moverse)
+        // 0. Temporizador de Inmunidad Divina y daño por segundo en área
+        if (inmunidadDivinaActiva) {
+            tiempoInmunidadDivina -= deltaTiempo;
+            temporizadorDanioDivino += deltaTiempo;
+
+            if (temporizadorDanioDivino >= 1.0) {
+                temporizadorDanioDivino -= 1.0;
+                eventoPulsoDanioDivino = true;
+            }
+
+            if (tiempoInmunidadDivina <= 0) {
+                inmunidadDivinaActiva = false;
+                tiempoInmunidadDivina = 0.0;
+                temporizadorDanioDivino = 0.0;
+                mostrarMensaje("Inmunidad Divina terminada (Próx.: " + bajasParaEspecial + " bajas)");
+            }
+        }
+
+        // 1. Control de carga del ataque pesado (2.0s normal, 0.5s con Inmunidad Divina)
         if (botonAtaquePresionado && tieneEspada && !bloqueando) {
             if (!seMovioEnEsteFrame) {
                 tiempoCarga += deltaTiempo;
-                cargandoAtaque = (tiempoCarga > 0.15);
+                cargandoAtaque = (tiempoCarga > 0.12);
             } else {
                 tiempoCarga = 0.0;
                 cargandoAtaque = false;
@@ -203,32 +280,38 @@ public class Caballero extends Personaje {
             return;
         }
 
+        int multDivino = inmunidadDivinaActiva ? 2 : 1;
+
         if (!tieneEspada) {
-            // ATAQUE SIN ESPADA: 5 daño (10 crítico), 1 resistencia
+            // ATAQUE SIN ESPADA: 5 daño (10 crítico) -> X2 en Inmunidad Divina
             if (resistenciaActual >= 1.0) {
                 resistenciaActual -= 1.0;
-                int danio = calcularDanio(5);
+                int danio = calcularDanioCaballero(5);
+                boolean esCritico = danio > 5 * multDivino;
                 aplicarDanioCuerpoACuerpo(enemigos, 2.0, danio);
                 iniciarAnimacion(TipoAnimacion.PUNIO, 0.28);
-                mostrarMensaje(danio == 10 ? "¡PUÑETAZO CRÍTICO! (10)" : "Puñetazo (" + danio + ")");
+                mostrarMensaje(esCritico ? "¡PUÑETAZO CRÍTICO! (" + danio + ")" : "Puñetazo (" + danio + ")");
             }
         } else {
-            if (tiempoCarga >= 2.0 && resistenciaActual >= 33.0) {
-                // ATAQUE PESADO (tras 2s quieto): 125 daño (250 crítico), 33 resistencia
+            double reqCarga = getTiempoCargaRequerido();
+            if (tiempoCarga >= reqCarga && resistenciaActual >= 33.0) {
+                // ATAQUE PESADO (2.0s normal / 0.5s divino): 125 daño (250 crítico) -> X2 en Inmunidad Divina
                 resistenciaActual -= 33.0;
-                int danio = calcularDanio(125);
+                int danio = calcularDanioCaballero(125);
+                boolean esCritico = danio > 125 * multDivino;
                 aplicarDanioCuerpoACuerpo(enemigos, 3.4, danio);
                 iniciarAnimacion(TipoAnimacion.PESADO, 0.55);
                 eventoGolpePesado = true;
-                mostrarMensaje(danio == 250 ? "¡ATAQUE PESADO CRÍTICO! (250)" : "¡ATAQUE PESADO! (" + danio + ")");
+                mostrarMensaje(esCritico ? "¡ATAQUE PESADO CRÍTICO! (" + danio + ")" : "¡ATAQUE PESADO! (" + danio + ")");
             } else if (resistenciaActual >= 1.0) {
-                // ATAQUE NORMAL (quieto o en movimiento): 15 daño (30 crítico), 1 resistencia
+                // ATAQUE NORMAL: 15 daño (30 crítico) -> X2 en Inmunidad Divina
                 resistenciaActual -= 1.0;
-                int danio = calcularDanio(15);
+                int danio = calcularDanioCaballero(15);
+                boolean esCritico = danio > 15 * multDivino;
                 aplicarDanioCuerpoACuerpo(enemigos, 2.6, danio);
                 iniciarAnimacion(TipoAnimacion.NORMAL, 0.32);
                 eventoCorteNormal = true;
-                mostrarMensaje(danio == 30 ? "¡CORTE CRÍTICO! (30)" : "Corte normal (" + danio + ")");
+                mostrarMensaje(esCritico ? "¡CORTE CRÍTICO! (" + danio + ")" : "Corte normal (" + danio + ")");
             }
         }
 
@@ -277,7 +360,10 @@ public class Caballero extends Personaje {
             tieneEspada = false;
             temporizadorEspada = TIEMPO_RECUPERACION_ESPADA;
 
-            int danio = calcularDanio(40);
+            int multDivino = inmunidadDivinaActiva ? 2 : 1;
+            int danio = calcularDanioCaballero(40);
+            boolean esCritico = danio > 40 * multDivino;
+
             if (objetivoMasCercano instanceof Personaje) {
                 ((Personaje) objetivoMasCercano).recibirDanio(danio);
             }
@@ -285,7 +371,7 @@ public class Caballero extends Personaje {
             this.espadaX = objetivoMasCercano.x;
             this.espadaZ = objetivoMasCercano.z;
             iniciarAnimacion(TipoAnimacion.NORMAL, 0.30);
-            mostrarMensaje(danio == 80 ? "¡ESPADA CRÍTICA! (80)" : "¡Espada lanzada! (" + danio + ")");
+            mostrarMensaje(esCritico ? "¡ESPADA CRÍTICA! (" + danio + ")" : "¡Espada lanzada! (" + danio + ")");
         } else {
             mostrarMensaje("No hay enemigos en rango para lanzar");
         }
@@ -299,7 +385,7 @@ public class Caballero extends Personaje {
 
     private void mostrarMensaje(String msg) {
         this.mensajeHUD = msg;
-        this.tiempoMensajeHUD = 2.0;
+        this.tiempoMensajeHUD = 2.2;
     }
 
     private void aplicarDanioCuerpoACuerpo(List<Entidad> enemigos, double alcance, int danio) {
@@ -314,7 +400,7 @@ public class Caballero extends Personaje {
         }
     }
 
-    // Consumo de eventos visuales
+    // Consumo de eventos visuales y de habilidad
     public boolean consumirEventoGolpePesado() {
         boolean v = eventoGolpePesado;
         eventoGolpePesado = false;
@@ -324,6 +410,18 @@ public class Caballero extends Personaje {
     public boolean consumirEventoCorteNormal() {
         boolean v = eventoCorteNormal;
         eventoCorteNormal = false;
+        return v;
+    }
+
+    public boolean consumirEventoActivacionDivina() {
+        boolean v = eventoActivacionDivina;
+        eventoActivacionDivina = false;
+        return v;
+    }
+
+    public boolean consumirEventoPulsoDanioDivino() {
+        boolean v = eventoPulsoDanioDivino;
+        eventoPulsoDanioDivino = false;
         return v;
     }
 
@@ -342,9 +440,21 @@ public class Caballero extends Personaje {
     public double getEspadaX() { return espadaX; }
     public double getEspadaZ() { return espadaZ; }
     public double getTemporizadorEspada() { return temporizadorEspada; }
-    public double getProgresoCarga() { return Math.min(1.0, tiempoCarga / 2.0); }
+    public double getProgresoCarga() {
+        return Math.min(1.0, tiempoCarga / getTiempoCargaRequerido());
+    }
     public String getMensajeHUD() { return tiempoMensajeHUD > 0 ? mensajeHUD : ""; }
     public boolean estaCercaDeEspada() {
         return !tieneEspada && Math.hypot(this.x - espadaX, this.z - espadaZ) <= RADIO_RECOGIDA;
+    }
+
+    // Getters de Inmunidad Divina
+    public boolean isInmunidadDivinaActiva() { return inmunidadDivinaActiva; }
+    public double getTiempoInmunidadDivina() { return tiempoInmunidadDivina; }
+    public double getDuracionInmunidadDivina() { return DURACION_INMUNIDAD_DIVINA; }
+    public int getBajasEspecialActuales() { return bajasEspecialActuales; }
+    public int getBajasParaEspecial() { return bajasParaEspecial; }
+    public boolean isEspecialListo() {
+        return !inmunidadDivinaActiva && bajasEspecialActuales >= bajasParaEspecial;
     }
 }

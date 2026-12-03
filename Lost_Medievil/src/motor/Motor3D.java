@@ -3,7 +3,9 @@ package motor;
 import enemigos.Enemigo;
 import enemigos.duende.Duende;
 import enemigos.ogroligero.OgroLigero;
+import enemigos.ogropesado.OgroPesado;
 import entidades.Entidad;
+import entidades.Personaje;
 import escenario.Coliseo;
 import personajes.caballero.Caballero;
 
@@ -41,6 +43,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     private double temporizadorSpawnDuende = 0.0;
     private double temporizadorSpawnOgro = 0.0;
+    private double temporizadorSpawnOgroPesado = 0.0;
     private int enemigosDerrotados = 0;
 
     // Cámara orbital siempre enfocada al caballero
@@ -159,10 +162,10 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         bajasParaSiguienteOleada = 3;
         mostrarAnuncioOleada("OLEADA 1", 2.5);
 
-        // Oleada 1: máximo 1 enemigo simultáneo en la arena
         intentarSpawnearDuende();
         temporizadorSpawnDuende = 4.5;
         temporizadorSpawnOgro = 1.5;
+        temporizadorSpawnOgroPesado = 2.0;
 
         teclas = new boolean[256];
         clicDerechoMantenido = false;
@@ -206,7 +209,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
     }
 
-    // El máximo de enemigos totales al mismo tiempo es igual al número de la oleada actual
     private int getMaxEnemigosSimultaneos() {
         return oleadaActual;
     }
@@ -237,6 +239,29 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         return cuenta;
     }
 
+    private int contarOgrosPesadosActivos() {
+        int cuenta = 0;
+        for (Entidad e : enemigos) {
+            if (e instanceof OgroPesado && ((OgroPesado) e).estaVivo()) cuenta++;
+        }
+        return cuenta;
+    }
+
+    private OgroPesado obtenerMinibossActivo() {
+        OgroPesado masCercano = null;
+        double minDist = Double.MAX_VALUE;
+        for (Entidad e : enemigos) {
+            if (e instanceof OgroPesado && ((OgroPesado) e).estaVivo()) {
+                double d = caballero.distanciaA(e);
+                if (d < minDist) {
+                    minDist = d;
+                    masCercano = (OgroPesado) e;
+                }
+            }
+        }
+        return masCercano;
+    }
+
     private void actualizar(double dt) {
         tiempoGlobal += dt;
         if (tiempoAnuncioOleada > 0) {
@@ -258,24 +283,42 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                     mostrarAnuncioOleada("¡OLEADA 4 - OGROS LIGEROS!" + textoCura, 3.2);
                     temporizadorSpawnOgro = 1.0;
                     temporizadorSpawnDuende = Math.max(temporizadorSpawnDuende, 2.5);
+                } else if (oleadaActual == 7) {
+                    mostrarAnuncioOleada("¡OLEADA 7 - MINIBOSS: OGRO PESADO!" + textoCura, 3.6);
+                    temporizadorSpawnOgroPesado = 1.2;
+                } else if (oleadaActual == 15) {
+                    mostrarAnuncioOleada("¡OLEADA 15 - HORDAS DE OGROS PESADOS!" + textoCura, 3.6);
+                    temporizadorSpawnOgroPesado = 1.2;
+                } else if (oleadaActual > 7 && oleadaActual % 2 == 1) {
+                    mostrarAnuncioOleada("OLEADA " + oleadaActual + " - OGRO PESADO" + textoCura, 3.0);
+                    temporizadorSpawnOgroPesado = 1.5;
                 } else {
                     mostrarAnuncioOleada("OLEADA " + oleadaActual + textoCura, 2.8);
                 }
             }
 
-            // 1. Generación de Duendes (respetando máximo total = oleadaActual y máximo de Duende = 12)
+            // 1. Generación de Duendes
             temporizadorSpawnDuende -= dt;
             if (temporizadorSpawnDuende <= 0) {
                 intentarSpawnearDuende();
                 temporizadorSpawnDuende = Math.max(1.8, 4.5 - (oleadaActual - 1) * 0.25);
             }
 
-            // 2. Generación de Ogros ligeros desde Oleada 4 (respetando máximo total = oleadaActual y máximo de Ogro = 5)
+            // 2. Generación de Ogros ligeros desde Oleada 4
             if (oleadaActual >= 4) {
                 temporizadorSpawnOgro -= dt;
                 if (temporizadorSpawnOgro <= 0) {
                     intentarSpawnearOgroLigero();
                     temporizadorSpawnOgro = Math.max(3.2, 6.2 - (oleadaActual - 4) * 0.4);
+                }
+            }
+
+            // 3. Generación de Ogros pesados desde Oleada 7 (solo oleadas impares)
+            if (oleadaActual >= OgroPesado.OLEADA_APARICION && oleadaActual % 2 == 1) {
+                temporizadorSpawnOgroPesado -= dt;
+                if (temporizadorSpawnOgroPesado <= 0) {
+                    intentarSpawnearOgroPesado();
+                    temporizadorSpawnOgroPesado = Math.max(4.5, 7.5 - (oleadaActual - 7) * 0.25);
                 }
             }
 
@@ -372,6 +415,28 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
     }
 
+    private void intentarSpawnearOgroPesado() {
+        int maxPermitido = OgroPesado.getMaxEnArena(oleadaActual);
+        if (maxPermitido <= 0) return;
+        if (contarEnemigosActivos() >= getMaxEnemigosSimultaneos()) return;
+        if (contarOgrosPesadosActivos() >= maxPermitido) return;
+
+        double[] pos = obtenerPosicionPuertaAleatoria();
+        OgroPesado ogroPesado = new OgroPesado(pos[0], pos[1]);
+        ogroPesado.rotacionY = Math.atan2(caballero.x - pos[0], caballero.z - pos[1]);
+        enemigos.add(ogroPesado);
+
+        sacudidaCamara = Math.max(sacudidaCamara, 0.45);
+        ondas.add(new OndaChoque(pos[0], pos[1], 3.4, 0.55, new Color(215, 150, 65)));
+        for (int i = 0; i < 18; i++) {
+            particulas.add(new Particula(
+                pos[0], 0.5 + random.nextDouble() * 1.1, pos[1],
+                (random.nextDouble() - 0.5) * 2.5, 0.9 + random.nextDouble() * 1.5, (random.nextDouble() - 0.5) * 2.5,
+                0.8, 0.22, new Color(145, 155, 95, 210), true
+            ));
+        }
+    }
+
     private void actualizarEnemigos(double dt) {
         Iterator<Entidad> it = enemigos.iterator();
         while (it.hasNext()) {
@@ -382,16 +447,26 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                 if (!enemigo.estaVivo()) {
                     enemigosDerrotados++;
                     bajasEnOleada++;
+                    caballero.registrarBajaEnemigo();
 
-                    Color colParticula = (enemigo instanceof OgroLigero)
-                            ? new Color(185, 65, 55, 220)
-                            : new Color(120, 155, 105, 220);
+                    Color colParticula;
+                    int cantParticulas = 14;
+                    if (enemigo instanceof OgroPesado) {
+                        colParticula = new Color(135, 155, 80, 230);
+                        cantParticulas = 28;
+                        sacudidaCamara = Math.max(sacudidaCamara, 0.65);
+                        ondas.add(new OndaChoque(enemigo.x, enemigo.z, 4.5, 0.6, new Color(235, 185, 70)));
+                    } else if (enemigo instanceof OgroLigero) {
+                        colParticula = new Color(185, 65, 55, 220);
+                    } else {
+                        colParticula = new Color(120, 155, 105, 220);
+                    }
 
-                    for (int i = 0; i < 14; i++) {
+                    for (int i = 0; i < cantParticulas; i++) {
                         particulas.add(new Particula(
-                            enemigo.x, 0.7 + random.nextDouble() * 0.7, enemigo.z,
-                            (random.nextDouble() - 0.5) * 3.5, 1.2 + random.nextDouble() * 2.2, (random.nextDouble() - 0.5) * 3.5,
-                            0.65, 0.15, colParticula, true
+                            enemigo.x, 0.7 + random.nextDouble() * 0.9, enemigo.z,
+                            (random.nextDouble() - 0.5) * 3.8, 1.2 + random.nextDouble() * 2.4, (random.nextDouble() - 0.5) * 3.8,
+                            0.75, 0.17, colParticula, true
                         ));
                     }
                     it.remove();
@@ -399,7 +474,109 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                 }
 
                 enemigo.actualizarIA(caballero, enemigos, dt);
-                coliseo.resolverColisiones(enemigo);
+
+                if (enemigo instanceof OgroPesado) {
+                    OgroPesado op = (OgroPesado) enemigo;
+                    procesarEventosMiniboss(op);
+                } else {
+                    coliseo.resolverColisiones(enemigo);
+                }
+            }
+        }
+    }
+
+    private void procesarEventosMiniboss(OgroPesado op) {
+        // 1. Transición a Fase 2 (Furia)
+        if (op.consumirEventoEnfurecer()) {
+            sacudidaCamara = Math.max(sacudidaCamara, 0.75);
+            ondas.add(new OndaChoque(op.x, op.z, 5.0, 0.65, new Color(235, 65, 45)));
+            for (int i = 0; i < 28; i++) {
+                double ang = (2 * Math.PI / 28) * i;
+                double vel = 1.5 + random.nextDouble() * 3.2;
+                particulas.add(new Particula(
+                    op.x + Math.cos(ang) * 0.5, 0.4 + random.nextDouble() * 1.6, op.z + Math.sin(ang) * 0.5,
+                    Math.cos(ang) * vel, 1.8 + random.nextDouble() * 2.0, Math.sin(ang) * vel,
+                    0.8, 0.18, new Color(245, 85, 45, 235), false
+                ));
+            }
+        }
+
+        // 2. Tajo horizontal
+        if (op.consumirEventoGolpeTajo()) {
+            sacudidaCamara = Math.max(sacudidaCamara, 0.40);
+            double impX = op.x + Math.sin(op.rotacionY) * 1.8;
+            double impZ = op.z + Math.cos(op.rotacionY) * 1.8;
+            for (int i = 0; i < 10; i++) {
+                particulas.add(new Particula(
+                    impX, 1.1, impZ,
+                    (random.nextDouble() - 0.5) * 3.0, 0.8 + random.nextDouble() * 1.5, (random.nextDouble() - 0.5) * 3.0,
+                    0.45, 0.14, new Color(210, 180, 120, 210), true
+                ));
+            }
+        }
+
+        // 3. Aplastamiento Sísmico en área
+        if (op.consumirEventoAplastamiento()) {
+            sacudidaCamara = Math.max(sacudidaCamara, 0.85);
+            ondas.add(new OndaChoque(op.x, op.z, OgroPesado.RADIO_APLASTAMIENTO, 0.55, new Color(240, 145, 50)));
+            if (op.isEnfurecido()) {
+                ondas.add(new OndaChoque(op.x, op.z, OgroPesado.RADIO_APLASTAMIENTO + 1.1, 0.70, new Color(235, 65, 45)));
+            }
+            for (int i = 0; i < 26; i++) {
+                double ang = random.nextDouble() * Math.PI * 2;
+                double vel = 2.0 + random.nextDouble() * 4.2;
+                particulas.add(new Particula(
+                    op.x + Math.cos(ang) * 0.8, 0.2, op.z + Math.sin(ang) * 0.8,
+                    Math.cos(ang) * vel, 1.5 + random.nextDouble() * 2.8, Math.sin(ang) * vel,
+                    0.65, 0.19, new Color(195, 165, 110, 230), true
+                ));
+            }
+        }
+
+        // 4. Estela de polvo durante la embestida
+        if (op.getEstado() == OgroPesado.EstadoMiniboss.EMBESTIDA) {
+            particulas.add(new Particula(
+                op.x + (random.nextDouble() - 0.5) * 0.8, 0.15, op.z + (random.nextDouble() - 0.5) * 0.8,
+                (random.nextDouble() - 0.5) * 1.5, 0.6 + random.nextDouble(), (random.nextDouble() - 0.5) * 1.5,
+                0.45, 0.18, new Color(205, 175, 120, 200), true
+            ));
+        }
+
+        // 5. Partículas ígneas cuando está enfurecido
+        if (op.isEnfurecido() && random.nextDouble() < 0.45) {
+            double ang = random.nextDouble() * Math.PI * 2;
+            particulas.add(new Particula(
+                op.x + Math.cos(ang) * 0.65, 0.4 + random.nextDouble() * 1.8, op.z + Math.sin(ang) * 0.65,
+                0, 1.2 + random.nextDouble(), 0,
+                0.55, 0.12, new Color(245, 80, 40, 215), false
+            ));
+        }
+
+        // 6. Empujón al Caballero si fue alcanzado por embestida o aplastamiento
+        double[] empuje = op.consumirEmpujeJugador();
+        if (empuje != null && caballero.estaVivo()) {
+            caballero.x += empuje[0];
+            caballero.z += empuje[1];
+            coliseo.resolverColisiones(caballero);
+        }
+
+        // 7. Detección de choque contra muro del coliseo durante embestida
+        double distCentroAntes = Math.hypot(op.x, op.z);
+        coliseo.resolverColisiones(op);
+        double distCentroDespues = Math.hypot(op.x, op.z);
+        if (distCentroAntes - distCentroDespues > 0.02) {
+            op.notificarChoqueMuro();
+        }
+
+        if (op.consumirEventoChoqueMuro()) {
+            sacudidaCamara = Math.max(sacudidaCamara, 0.70);
+            ondas.add(new OndaChoque(op.x, op.z, 3.2, 0.45, new Color(215, 190, 145)));
+            for (int i = 0; i < 18; i++) {
+                particulas.add(new Particula(
+                    op.x, 0.5 + random.nextDouble() * 1.5, op.z,
+                    (random.nextDouble() - 0.5) * 3.5, 1.0 + random.nextDouble() * 2.2, (random.nextDouble() - 0.5) * 3.5,
+                    0.6, 0.18, new Color(185, 170, 145, 225), true
+                ));
             }
         }
     }
@@ -433,6 +610,54 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     }
 
     private void generarEfectosCaballero(double dt) {
+        if (caballero.consumirEventoActivacionDivina()) {
+            sacudidaCamara = 0.9;
+            ondas.add(new OndaChoque(caballero.x, caballero.z, 5.5, 0.65, new Color(255, 225, 80)));
+            for (int i = 0; i < 36; i++) {
+                double ang = (2 * Math.PI / 36) * i;
+                double vel = 1.2 + random.nextDouble() * 3.5;
+                Color col = (i % 2 == 0) ? new Color(255, 225, 85, 245) : new Color(255, 252, 215, 245);
+                particulas.add(new Particula(
+                    caballero.x + Math.cos(ang) * 0.4,
+                    0.3 + random.nextDouble() * 1.4,
+                    caballero.z + Math.sin(ang) * 0.4,
+                    Math.cos(ang) * vel, 2.2 + random.nextDouble() * 2.5, Math.sin(ang) * vel,
+                    0.85, 0.16, col, false
+                ));
+            }
+        }
+
+        if (caballero.consumirEventoPulsoDanioDivino()) {
+            ondas.add(new OndaChoque(caballero.x, caballero.z, 2.8, 0.45, new Color(255, 215, 70)));
+            for (Entidad e : enemigos) {
+                if (e instanceof Personaje && ((Personaje) e).estaVivo()) {
+                    ((Personaje) e).recibirDanio(1);
+                    particulas.add(new Particula(
+                        e.x, 1.15, e.z,
+                        (random.nextDouble() - 0.5) * 1.4, 1.4 + random.nextDouble(), (random.nextDouble() - 0.5) * 1.4,
+                        0.42, 0.12, new Color(255, 225, 85, 240), false
+                    ));
+                }
+            }
+        }
+
+        if (caballero.isInmunidadDivinaActiva()) {
+            for (int i = 0; i < 2; i++) {
+                double ang = random.nextDouble() * Math.PI * 2;
+                double rad = 0.35 + random.nextDouble() * 0.55;
+                Color colLuz = (i == 0) ? new Color(255, 220, 75, 225) : new Color(255, 250, 210, 220);
+                particulas.add(new Particula(
+                    caballero.x + Math.cos(ang) * rad,
+                    0.1 + random.nextDouble() * 0.5,
+                    caballero.z + Math.sin(ang) * rad,
+                    -Math.sin(ang) * 0.45,
+                    1.6 + random.nextDouble() * 1.2,
+                    Math.cos(ang) * 0.45,
+                    0.75, 0.10, colLuz, false
+                ));
+            }
+        }
+
         if (caballero.isEstaMoviendose()) {
             temporizadorPolvoPasos += dt;
             if (temporizadorPolvoPasos >= 0.14) {
@@ -471,7 +696,8 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             sacudidaCamara = 0.75;
             double impX = caballero.x + Math.sin(caballero.rotacionY) * 1.8;
             double impZ = caballero.z + Math.cos(caballero.rotacionY) * 1.8;
-            ondas.add(new OndaChoque(impX, impZ, 4.2, 0.45, new Color(90, 235, 255)));
+            Color colOnda = caballero.isInmunidadDivinaActiva() ? new Color(255, 225, 80) : new Color(90, 235, 255);
+            ondas.add(new OndaChoque(impX, impZ, 4.2, 0.45, colOnda));
 
             for (int i = 0; i < 24; i++) {
                 double ang = random.nextDouble() * Math.PI * 2;
@@ -488,11 +714,14 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         if (caballero.consumirEventoCorteNormal()) {
             double impX = caballero.x + Math.sin(caballero.rotacionY) * 1.3;
             double impZ = caballero.z + Math.cos(caballero.rotacionY) * 1.3;
+            Color colCorte = caballero.isInmunidadDivinaActiva()
+                    ? new Color(255, 235, 110, 235)
+                    : new Color(245, 250, 255, 220);
             for (int i = 0; i < 6; i++) {
                 particulas.add(new Particula(
                     impX, 1.15, impZ,
                     (random.nextDouble() - 0.5) * 2.5, 0.5 + random.nextDouble() * 1.5, (random.nextDouble() - 0.5) * 2.5,
-                    0.3, 0.09, new Color(245, 250, 255, 220), true
+                    0.3, 0.09, colCorte, true
                 ));
             }
         }
@@ -562,6 +791,8 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                 construirDuende3D(listaRender, (Duende) e);
             } else if (e instanceof OgroLigero) {
                 construirOgroLigero3D(listaRender, (OgroLigero) e);
+            } else if (e instanceof OgroPesado) {
+                construirOgroPesado3D(listaRender, (OgroPesado) e);
             }
         }
 
@@ -590,20 +821,36 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         for (Entidad e : enemigos) {
             if (e instanceof Enemigo) {
                 Enemigo en = (Enemigo) e;
-                double alturaBarra = (en instanceof OgroLigero) ? 2.35 : 1.55;
-                int anchoBarra = (en instanceof OgroLigero) ? 62 : 48;
+                double alturaBarra;
+                int anchoBarra;
+                if (en instanceof OgroPesado) {
+                    alturaBarra = 2.95;
+                    anchoBarra = 86;
+                } else if (en instanceof OgroLigero) {
+                    alturaBarra = 2.35;
+                    anchoBarra = 62;
+                } else {
+                    alturaBarra = 1.55;
+                    anchoBarra = 48;
+                }
 
                 double[] pos = proyectarPunto(en.x, alturaBarra, en.z);
                 if (pos != null && pos[2] < 24.0) {
                     int bx = (int) pos[0] - anchoBarra / 2;
                     int by = (int) pos[1];
 
-                    g2.setColor(new Color(0, 0, 0, 175));
-                    g2.fillRect(bx - 1, by - 1, anchoBarra + 2, 7);
+                    g2.setColor(new Color(0, 0, 0, 185));
+                    g2.fillRect(bx - 2, by - 2, anchoBarra + 4, (en instanceof OgroPesado) ? 9 : 7);
+
+                    if (en instanceof OgroPesado) {
+                        OgroPesado op = (OgroPesado) en;
+                        g2.setColor(op.isEnfurecido() ? new Color(245, 75, 45) : new Color(225, 180, 70));
+                        g2.drawRect(bx - 2, by - 2, anchoBarra + 3, 8);
+                    }
 
                     g2.setColor(new Color(210, 45, 45));
                     int vidaPx = (int) (anchoBarra * ((double) en.getVidaActual() / en.getVidaMaxima()));
-                    g2.fillRect(bx, by, vidaPx, 5);
+                    g2.fillRect(bx, by, vidaPx, (en instanceof OgroPesado) ? 6 : 5);
                 }
             }
         }
@@ -727,16 +974,157 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             yawDer = 0.35 * golpe;
         }
 
-        // Brazo izquierdo con armadura ligera y hacha
         construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.27, 0, 0.22, 0.56, 0.22, pielRoja);
         construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.38, 0, 0.26, 0.28, 0.26, armaduraLigera);
         construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.54, 0.22, 0.07, 0.07, 0.78, mangoHacha);
         construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.54, 0.50, 0.06, 0.34, 0.26, filoHacha);
 
-        // Brazo derecho sin armadura y hacha
         construirParteArticulada(lista, x, yBase, z, rot, 0.50, 1.42, 0, pitchDer, -0.12, yawDer, 0, -0.27, 0, 0.22, 0.56, 0.22, pielRoja);
         construirParteArticulada(lista, x, yBase, z, rot, 0.50, 1.42, 0, pitchDer, -0.12, yawDer, 0, -0.54, 0.22, 0.07, 0.07, 0.78, mangoHacha);
         construirParteArticulada(lista, x, yBase, z, rot, 0.50, 1.42, 0, pitchDer, -0.12, yawDer, 0, -0.54, 0.50, 0.06, 0.34, 0.26, filoHacha);
+    }
+
+    /**
+     * Modelo 3D Low-Poly del Miniboss Ogro Pesado con telegrafiado en el suelo,
+     * poses de embestida, aplastamiento sísmico, aturdimiento y Fase 2 enfurecida.
+     */
+    private void construirOgroPesado3D(List<Poligono3D> lista, OgroPesado ogro) {
+        double x = ogro.x;
+        double y = ogro.y;
+        double z = ogro.z;
+        double rot = ogro.rotacionY;
+
+        double vel = ogro.getVelocidadVisual();
+        double ciclo = ogro.getCicloCaminata();
+        double idle = ogro.getTiempoIdle();
+        boolean flash = ogro.estaRecibiendoDanio();
+        boolean furia = ogro.isEnfurecido();
+        OgroPesado.EstadoMiniboss estado = ogro.getEstado();
+        double progEstado = ogro.getProgresoEstado();
+
+        // Anillo de advertencia en el suelo durante Aplastamiento Sísmico
+        if (estado == OgroPesado.EstadoMiniboss.PREP_APLASTAMIENTO) {
+            double rWarn = OgroPesado.RADIO_APLASTAMIENTO * progEstado;
+            construirDiscoSuelo(lista, x, z, OgroPesado.RADIO_APLASTAMIENTO, 20, new Color(235, 55, 40, 55));
+            construirDiscoSuelo(lista, x, z, rWarn, 20, new Color(255, 165, 45, 110));
+        }
+
+        Color pielOliva = flash ? new Color(245, 155, 125)
+                : (furia ? new Color(148, 122, 58) : new Color(126, 144, 72));
+        Color pielOlivaOscura = flash ? new Color(210, 120, 95)
+                : (furia ? new Color(118, 92, 42) : new Color(102, 118, 56));
+        Color cueroMarron = new Color(84, 54, 38);
+        Color botaMarron = new Color(68, 44, 32);
+        Color placaTerracota = furia ? new Color(215, 55, 38) : new Color(172, 68, 48);
+        Color bordeAcero = new Color(148, 156, 166);
+        Color pinchoHueso = furia ? new Color(255, 210, 140) : new Color(205, 162, 118);
+        Color oroHebilla = new Color(215, 175, 72);
+        Color filoAcero = new Color(138, 146, 156);
+        Color biselFilo = furia ? new Color(255, 145, 85) : new Color(205, 195, 168);
+
+        // Sombra amplia (o aura roja en Fase 2)
+        if (furia) {
+            construirDiscoSuelo(lista, x, z, 1.35 + Math.sin(tiempoGlobal * 7.0) * 0.12, 14, new Color(235, 65, 40, 95));
+        }
+        construirDiscoSuelo(lista, x, z, 1.05, 12, new Color(0, 0, 0, 95));
+
+        double bob = Math.abs(Math.sin(ciclo)) * 0.06 * vel + Math.sin(idle * 2.2) * 0.025;
+        double agachado = (estado == OgroPesado.EstadoMiniboss.PREP_EMBESTIDA || estado == OgroPesado.EstadoMiniboss.ATURDIDO) ? -0.14 : 0.0;
+        double yBase = y + bob + agachado;
+
+        double angPiernaIzq = Math.sin(ciclo) * 0.52 * vel;
+        double angPiernaDer = -Math.sin(ciclo) * 0.52 * vel;
+
+        // Piernas musculosas y botas cuadradas marrones
+        construirParteArticulada(lista, x, yBase, z, rot, -0.28, 0.92, 0, angPiernaIzq, 0, 0, 0, -0.26, 0, 0.34, 0.52, 0.34, pielOliva);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.28, 0.92, 0, angPiernaIzq, 0, 0, 0, -0.66, 0.05, 0.38, 0.36, 0.46, botaMarron);
+
+        construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.92, 0, angPiernaDer, 0, 0, 0, -0.26, 0, 0.34, 0.52, 0.34, pielOliva);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.92, 0, angPiernaDer, 0, 0, 0, -0.66, 0.05, 0.38, 0.36, 0.46, botaMarron);
+
+        // Cinturón ancho marrón con hebilla cuadrada dorada, faldón frontal y placas laterales rojas
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 1.00, 0, 0, 0, 0, 0, 0, 0, 0.98, 0.26, 0.64, cueroMarron);
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 1.00, 0.34, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.06, oroHebilla);
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 0.78, 0.32, 0, 0, 0, 0, 0, 0, 0.32, 0.34, 0.08, placaTerracota);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.52, 0.82, 0.0, 0, 0.12, 0, 0, 0, 0, 0.10, 0.34, 0.42, placaTerracota);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.52, 0.82, 0.0, 0, -0.12, 0, 0, 0, 0, 0.10, 0.34, 0.42, placaTerracota);
+
+        // Inclinación del torso según estado (embestida con hombro izquierdo adelantado)
+        double pitchTorso = 0.05;
+        double yawTorso = 0.0;
+        if (estado == OgroPesado.EstadoMiniboss.PREP_EMBESTIDA || estado == OgroPesado.EstadoMiniboss.EMBESTIDA) {
+            pitchTorso = 0.38;
+            yawTorso = 0.42; // Adelanta la hombrera izquierda con pinchos
+        } else if (estado == OgroPesado.EstadoMiniboss.ATURDIDO) {
+            pitchTorso = 0.30;
+        }
+
+        // Torso masivo cuadrado y correa diagonal de cuero en el pecho
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 1.56, 0.02, pitchTorso, 0, yawTorso, 0, 0, 0, 1.06, 0.92, 0.64, pielOliva);
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 1.58, 0.34, pitchTorso, -0.55, yawTorso, 0, 0, 0, 1.05, 0.16, 0.06, cueroMarron);
+
+        // Hombrera izquierda gigante (terracota con marco de acero y 3 pinchos)
+        construirParteArticulada(lista, x, yBase, z, rot, -0.66, 1.92, 0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.50, 0.34, 0.64, bordeAcero);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.68, 1.98, 0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.38, 0.26, 0.50, placaTerracota);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.74, 2.15, 0.0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.10, 0.16, 0.10, pinchoHueso);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.70, 2.12, 0.17, pitchTorso + 0.2, 0.25, yawTorso, 0, 0, 0, 0.09, 0.14, 0.09, pinchoHueso);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.70, 2.12, -0.17, pitchTorso - 0.2, 0.25, yawTorso, 0, 0, 0, 0.09, 0.14, 0.09, pinchoHueso);
+
+        // Cabeza cúbica baja, marca roja frontal, ceño, ojos (brillantes en furia) y colmillos
+        Color colorOjos = furia ? new Color(255, 95, 35) : new Color(40, 38, 28);
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 2.22, 0.08, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.56, 0.54, 0.56, pielOliva);
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 2.38, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.10, 0.20, 0.03, placaTerracota);
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 2.28, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.44, 0.07, 0.05, pielOlivaOscura);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.13, 2.22, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.08, 0.05, 0.03, colorOjos);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.13, 2.22, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.08, 0.05, 0.03, colorOjos);
+        construirParteArticulada(lista, x, yBase, z, rot, 0, 2.04, 0.14, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.50, 0.16, 0.48, pielOlivaOscura);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.16, 2.14, 0.38, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.06, 0.13, 0.06, new Color(242, 236, 215));
+        construirParteArticulada(lista, x, yBase, z, rot, 0.16, 2.14, 0.38, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.06, 0.13, 0.06, new Color(242, 236, 215));
+
+        // Poses de brazos y hacha gigante según el estado de miniboss
+        double pitchIzq = angPiernaDer * 0.45 - 0.15;
+        double pitchDer = angPiernaIzq * 0.45 - 0.45;
+        double yawDer = 0.0;
+        double rollDer = -0.08;
+
+        if (estado == OgroPesado.EstadoMiniboss.PREP_TAJO) {
+            pitchDer = -1.45;
+            yawDer = 1.25 * progEstado;
+            rollDer = -0.65;
+        } else if (estado == OgroPesado.EstadoMiniboss.EJECUTANDO_TAJO) {
+            pitchDer = -1.45;
+            yawDer = 1.25 - progEstado * 2.55;
+            rollDer = -0.65;
+            Color colEstela = furia ? new Color(255, 95, 50, 215) : new Color(235, 200, 110, 185);
+            dibujarEstelaCorte3D(lista, x, yBase + 1.45, z, rot, 2.75, progEstado, colEstela);
+        } else if (estado == OgroPesado.EstadoMiniboss.PREP_APLASTAMIENTO) {
+            pitchDer = -0.5 - progEstado * 2.35;
+            pitchIzq = -0.3 - progEstado * 2.10;
+        } else if (estado == OgroPesado.EstadoMiniboss.PREP_EMBESTIDA || estado == OgroPesado.EstadoMiniboss.EMBESTIDA) {
+            pitchIzq = -0.85;
+            pitchDer = 0.45;
+        } else if (estado == OgroPesado.EstadoMiniboss.ATURDIDO) {
+            pitchIzq = 0.25;
+            pitchDer = 0.35;
+        }
+
+        // Brazo izquierdo con brazalete metálico rectangular
+        construirParteArticulada(lista, x, yBase, z, rot, -0.68, 1.76, 0, pitchIzq, 0.10, 0, 0, -0.34, 0, 0.32, 0.72, 0.32, pielOliva);
+        construirParteArticulada(lista, x, yBase, z, rot, -0.68, 1.76, 0, pitchIzq, 0.10, 0, -0.04, -0.46, 0, 0.36, 0.34, 0.36, bordeAcero);
+
+        // Brazo derecho con muñequera de cuero marrón y Hacha de Batalla de Doble Filo
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.34, 0, 0.32, 0.72, 0.32, pielOliva);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.48, 0, 0.35, 0.26, 0.35, cueroMarron);
+
+        // Mango largo de madera con pomo metálico inferior
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, 0.28, 0.10, 0.10, 1.35, cueroMarron);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, -0.42, 0.14, 0.14, 0.12, bordeAcero);
+
+        // Cabeza central dorada del hacha + doble hoja simétrica con bisel claro
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, 0.82, 0.18, 0.22, 0.26, oroHebilla);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, 0.82, 0.08, 0.72, 0.36, filoAcero);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.30, 0.82, 0.07, 0.14, 0.44, biselFilo);
+        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -1.06, 0.82, 0.07, 0.14, 0.44, biselFilo);
     }
 
     private void dibujarCieloYSol(Graphics2D g2) {
@@ -893,8 +1281,15 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         double idle = caballero.getTiempoIdle();
         double carga = caballero.getProgresoCarga();
         boolean bloqueando = caballero.isBloqueando();
+        boolean divino = caballero.isInmunidadDivinaActiva();
 
-        construirDiscoSuelo(lista, x, z, 0.72, 10, new Color(0, 0, 0, 85));
+        if (divino) {
+            double pulsoAura = 1.25 + Math.sin(tiempoGlobal * 6.0) * 0.14;
+            construirDiscoSuelo(lista, x, z, pulsoAura, 16, new Color(255, 215, 65, 95));
+            construirDiscoSuelo(lista, x, z, 0.85, 14, new Color(255, 250, 195, 140));
+        } else {
+            construirDiscoSuelo(lista, x, z, 0.72, 10, new Color(0, 0, 0, 85));
+        }
 
         double bobCaminar = Math.abs(Math.sin(ciclo)) * 0.08 * vel;
         double respiracion = Math.sin(idle * 3.0) * 0.025 * (1.0 - vel);
@@ -904,28 +1299,57 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         double angPiernaIzq = Math.sin(ciclo) * 0.65 * vel;
         double angPiernaDer = -Math.sin(ciclo) * 0.65 * vel;
 
-        Color colorPierna = new Color(95, 105, 120);
-        Color colorBota = new Color(65, 55, 50);
+        Color colorPierna = divino ? new Color(235, 192, 65) : new Color(95, 105, 120);
+        Color colorBota = divino ? new Color(185, 138, 38) : new Color(65, 55, 50);
+        Color colorCoraza = divino ? new Color(255, 218, 82) : new Color(135, 148, 165);
+        Color colorEmblema = divino ? new Color(255, 252, 225) : new Color(220, 185, 65);
+        Color colorHombrera = divino ? new Color(255, 232, 118) : new Color(155, 168, 185);
+        Color colorYelmo = divino ? new Color(255, 236, 130) : new Color(165, 176, 190);
+        Color colorVisor = divino ? new Color(255, 252, 210) : new Color(30, 34, 42);
+        Color colorPenacho = divino ? new Color(255, 250, 215) : new Color(195, 35, 35);
+        Color colorCapaSup = divino ? new Color(255, 244, 185) : new Color(175, 30, 30);
+        Color colorCapaInf = divino ? new Color(245, 210, 95) : new Color(150, 24, 24);
+        Color colorBrazo = divino ? new Color(245, 205, 75) : new Color(115, 128, 145);
+        Color colorEscudo = divino ? new Color(255, 228, 105) : new Color(50, 78, 130);
+        Color colorEscudoCentro = divino ? new Color(255, 255, 235) : new Color(215, 180, 65);
+
         construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.18, 0.72, 0.0, angPiernaIzq, 0, 0, 0, -0.25, 0, 0.22, 0.50, 0.24, colorPierna);
         construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.18, 0.72, 0.0, angPiernaIzq, 0, 0, 0, -0.58, 0.04, 0.24, 0.22, 0.32, colorBota);
         construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.18, 0.72, 0.0, angPiernaDer, 0, 0, 0, -0.25, 0, 0.22, 0.50, 0.24, colorPierna);
         construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.18, 0.72, 0.0, angPiernaDer, 0, 0, 0, -0.58, 0.04, 0.24, 0.22, 0.32, colorBota);
 
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 0.80, 0, 0, 0, 0, 0, 0, 0, 0.66, 0.16, 0.42, new Color(85, 55, 35));
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.22, 0, 0, 0, 0, 0, 0, 0, 0.70, 0.72, 0.44, new Color(135, 148, 165));
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.28, 0.23, 0, 0, 0, 0, 0, 0, 0.24, 0.28, 0.05, new Color(220, 185, 65));
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 0.80, 0, 0, 0, 0, 0, 0, 0, 0.66, 0.16, 0.42, divino ? new Color(195, 148, 42) : new Color(85, 55, 35));
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.22, 0, 0, 0, 0, 0, 0, 0, 0.70, 0.72, 0.44, colorCoraza);
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.28, 0.23, 0, 0, 0, 0, 0, 0, 0.24, 0.28, 0.05, colorEmblema);
 
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.45, 1.48, 0, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.36, new Color(155, 168, 185));
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.45, 1.48, 0, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.36, new Color(155, 168, 185));
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.45, 1.48, 0, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.36, colorHombrera);
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.45, 1.48, 0, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.36, colorHombrera);
 
         double giroCabeza = Math.sin(idle * 1.3) * 0.08 * (1.0 - vel);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.78, 0, 0, 0, giroCabeza, 0, 0, 0, 0.44, 0.46, 0.46, new Color(165, 176, 190));
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.80, 0, 0, 0, giroCabeza, 0, 0, 0.23, 0.34, 0.10, 0.05, new Color(30, 34, 42));
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 2.08, 0, 0, 0, giroCabeza, 0, 0, -0.05, 0.12, 0.22, 0.56, new Color(195, 35, 35));
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.78, 0, 0, 0, giroCabeza, 0, 0, 0, 0.44, 0.46, 0.46, colorYelmo);
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.80, 0, 0, 0, giroCabeza, 0, 0, 0.23, 0.34, 0.10, 0.05, colorVisor);
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 2.08, 0, 0, 0, giroCabeza, 0, 0, -0.05, 0.12, 0.22, 0.56, colorPenacho);
+
+        if (divino) {
+            double yHalo = yTorsoBase + 2.38 + Math.sin(tiempoGlobal * 5.0) * 0.04;
+            int segHalo = 12;
+            double rHaloIn = 0.26;
+            double rHaloOut = 0.35;
+            for (int i = 0; i < segHalo; i++) {
+                double a1 = tiempoGlobal * 2.0 + (2 * Math.PI / segHalo) * i;
+                double a2 = tiempoGlobal * 2.0 + (2 * Math.PI / segHalo) * (i + 1);
+                agregarPoligono(lista, new double[][]{
+                    {x + Math.cos(a1) * rHaloIn, yHalo, z + Math.sin(a1) * rHaloIn},
+                    {x + Math.cos(a1) * rHaloOut, yHalo, z + Math.sin(a1) * rHaloOut},
+                    {x + Math.cos(a2) * rHaloOut, yHalo, z + Math.sin(a2) * rHaloOut},
+                    {x + Math.cos(a2) * rHaloIn, yHalo, z + Math.sin(a2) * rHaloIn}
+                }, new Color(255, 240, 120, 235), new Color(255, 255, 220));
+            }
+        }
 
         double ondeoCapa = 0.22 + vel * 0.45 + Math.sin(idle * 4.0 + ciclo) * 0.12;
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.50, -0.23, ondeoCapa, 0, 0, 0, -0.35, -0.04, 0.62, 0.72, 0.08, new Color(175, 30, 30));
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.50, -0.23, ondeoCapa * 1.35, 0, 0, 0, -0.82, -0.06, 0.68, 0.42, 0.07, new Color(150, 24, 24));
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.50, -0.23, ondeoCapa, 0, 0, 0, -0.35, -0.04, 0.62, 0.72, 0.08, colorCapaSup);
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.50, -0.23, ondeoCapa * 1.35, 0, 0, 0, -0.82, -0.06, 0.68, 0.42, 0.07, colorCapaInf);
 
         double pitchIzq, yawIzq;
         if (bloqueando) {
@@ -935,14 +1359,14 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             pitchIzq = angPiernaDer * 0.55 - 0.15;
             yawIzq = 0.0;
         }
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.46, 1.40, 0, pitchIzq, 0, yawIzq, 0, -0.26, 0, 0.20, 0.52, 0.20, new Color(115, 128, 145));
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.46, 1.40, 0, pitchIzq, 0, yawIzq, 0, -0.26, 0, 0.20, 0.52, 0.20, colorBrazo);
 
         if (bloqueando) {
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.0, 1.25, 0.58, 0, 0, 0, 0, 0, 0, 0.78, 0.92, 0.12, new Color(55, 85, 145));
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.0, 1.25, 0.64, 0, 0, 0, 0, 0, 0, 0.24, 0.38, 0.05, new Color(225, 190, 70));
+            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.0, 1.25, 0.58, 0, 0, 0, 0, 0, 0, 0.78, 0.92, 0.12, colorEscudo);
+            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.0, 1.25, 0.64, 0, 0, 0, 0, 0, 0, 0.24, 0.38, 0.05, colorEscudoCentro);
         } else {
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.48, 1.40, 0, pitchIzq, 0, 0, -0.16, -0.35, 0.12, 0.12, 0.78, 0.56, new Color(50, 78, 130));
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.48, 1.40, 0, pitchIzq, 0, 0, -0.22, -0.35, 0.12, 0.05, 0.30, 0.22, new Color(215, 180, 65));
+            construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.48, 1.40, 0, pitchIzq, 0, 0, -0.16, -0.35, 0.12, 0.12, 0.78, 0.56, colorEscudo);
+            construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.48, 1.40, 0, pitchIzq, 0, 0, -0.22, -0.35, 0.12, 0.05, 0.30, 0.22, colorEscudoCentro);
         }
 
         double pitchDer = angPiernaIzq * 0.55 - 0.25;
@@ -963,28 +1387,30 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             pitchDer = -1.45;
             yawDer = 1.15 - prog * 2.4;
             rollDer = -0.5;
-            dibujarEstelaCorte3D(lista, x, yTorsoBase + 1.18, z, rot, 1.85, prog, new Color(240, 248, 255, 165));
+            Color colEstelaNormal = divino ? new Color(255, 235, 110, 195) : new Color(240, 248, 255, 165);
+            dibujarEstelaCorte3D(lista, x, yTorsoBase + 1.18, z, rot, 1.85, prog, colEstelaNormal);
         } else if (anim == Caballero.TipoAnimacion.PESADO) {
             double curva = Math.min(1.0, prog * 1.7);
             pitchDer = -2.6 + curva * 2.9;
             yawDer = 0.35 - curva * 0.9;
-            dibujarEstelaCorte3D(lista, x, yTorsoBase + 1.10, z, rot, 2.7, prog, new Color(90, 235, 255, 190));
+            Color colEstelaPesada = divino ? new Color(255, 225, 75, 220) : new Color(90, 235, 255, 190);
+            dibujarEstelaCorte3D(lista, x, yTorsoBase + 1.10, z, rot, 2.7, prog, colEstelaPesada);
         } else if (anim == Caballero.TipoAnimacion.PUNIO) {
             double empuje = Math.sin(prog * Math.PI);
             pitchDer = -0.3 - empuje * 1.3;
         }
 
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.26, 0, 0.20, 0.52, 0.20, new Color(115, 128, 145));
+        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.26, 0, 0.20, 0.52, 0.20, colorBrazo);
 
         if (caballero.isTieneEspada()) {
-            Color colorHoja = new Color(225, 232, 242);
+            Color colorHoja = divino ? new Color(255, 250, 165) : new Color(225, 232, 242);
             if (carga >= 1.0) {
-                colorHoja = new Color(120, 245, 255);
+                colorHoja = divino ? new Color(255, 255, 230) : new Color(120, 245, 255);
             } else if (carga > 0.2) {
                 colorHoja = new Color(255, 230, 130);
             }
             construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.52, 0.08, 0.09, 0.12, 0.26, new Color(90, 55, 30));
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.52, 0.24, 0.34, 0.10, 0.09, new Color(220, 185, 65));
+            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.52, 0.24, 0.34, 0.10, 0.09, colorEmblema);
             construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.52, 0.85, 0.11, 0.06, 1.15, colorHoja);
         }
     }
@@ -1213,32 +1639,110 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     }
 
     private void dibujarHUD(Graphics2D g2) {
-        // Panel Vida y Resistencia del Caballero
-        g2.setColor(new Color(0, 0, 0, 155));
-        g2.fillRoundRect(20, 20, 285, 115, 12, 12);
+        boolean divino = caballero.isInmunidadDivinaActiva();
 
-        g2.setColor(Color.WHITE);
+        // Panel Vida, Resistencia e Inmunidad Divina del Caballero
+        g2.setColor(new Color(0, 0, 0, 165));
+        g2.fillRoundRect(20, 20, 290, 162, 12, 12);
+
+        g2.setColor(divino ? new Color(255, 235, 110) : Color.WHITE);
         g2.setFont(new Font("SansSerif", Font.BOLD, 14));
-        g2.drawString("VIDA: " + caballero.getVidaActual() + " / " + caballero.getVidaMaxima(), 35, 45);
+        String textoVida = divino
+                ? "VIDA: " + caballero.getVidaActual() + " / " + caballero.getVidaMaxima() + " (INMORTAL)"
+                : "VIDA: " + caballero.getVidaActual() + " / " + caballero.getVidaMaxima();
+        g2.drawString(textoVida, 35, 45);
         g2.setColor(Color.DARK_GRAY);
-        g2.fillRect(35, 52, 250, 16);
-        g2.setColor(new Color(215, 45, 45));
-        int anchoVida = (int) (250 * ((double) caballero.getVidaActual() / caballero.getVidaMaxima()));
+        g2.fillRect(35, 52, 255, 16);
+        g2.setColor(divino ? new Color(255, 215, 65) : new Color(215, 45, 45));
+        int anchoVida = (int) (255 * ((double) caballero.getVidaActual() / caballero.getVidaMaxima()));
         g2.fillRect(35, 52, anchoVida, 16);
 
         g2.setColor(Color.WHITE);
         g2.drawString(String.format("RESISTENCIA: %.0f / %.0f", caballero.getResistenciaActual(), caballero.getResistenciaMaxima()), 35, 90);
         g2.setColor(Color.DARK_GRAY);
-        g2.fillRect(35, 97, 250, 16);
+        g2.fillRect(35, 97, 255, 16);
         g2.setColor(new Color(50, 195, 95));
-        int anchoRes = (int) (250 * (caballero.getResistenciaActual() / caballero.getResistenciaMaxima()));
+        int anchoRes = (int) (255 * (caballero.getResistenciaActual() / caballero.getResistenciaMaxima()));
         g2.fillRect(35, 97, anchoRes, 16);
 
+        // Barra de Habilidad Especial: Inmunidad Divina
+        if (divino) {
+            g2.setColor(new Color(255, 235, 100));
+            g2.drawString(String.format("INMUNIDAD DIVINA: %.1fs", caballero.getTiempoInmunidadDivina()), 35, 136);
+            g2.setColor(Color.DARK_GRAY);
+            g2.fillRect(35, 143, 255, 16);
+            g2.setColor(new Color(255, 240, 120));
+            int anchoDiv = (int) (255 * (caballero.getTiempoInmunidadDivina() / caballero.getDuracionInmunidadDivina()));
+            g2.fillRect(35, 143, anchoDiv, 16);
+        } else if (caballero.isEspecialListo()) {
+            g2.setColor(new Color(255, 225, 75));
+            g2.drawString("INMUNIDAD DIVINA: ¡LISTA! [E]", 35, 136);
+            g2.setColor(new Color(255, 215, 55));
+            g2.fillRect(35, 143, 255, 16);
+        } else {
+            g2.setColor(new Color(235, 215, 145));
+            g2.drawString("INMUNIDAD DIVINA: " + caballero.getBajasEspecialActuales() + " / " + caballero.getBajasParaEspecial() + " bajas", 35, 136);
+            g2.setColor(Color.DARK_GRAY);
+            g2.fillRect(35, 143, 255, 16);
+            g2.setColor(new Color(225, 175, 45));
+            int anchoEsp = (int) (255 * ((double) caballero.getBajasEspecialActuales() / caballero.getBajasParaEspecial()));
+            g2.fillRect(35, 143, anchoEsp, 16);
+        }
+
+        // Barra Superior Central de Miniboss cuando hay un Ogro Pesado vivo
+        OgroPesado miniboss = obtenerMinibossActivo();
+        if (miniboss != null) {
+            int barW = 360;
+            int barX = ANCHO / 2 - barW / 2;
+            int barY = 66;
+
+            g2.setColor(new Color(20, 15, 12, 200));
+            g2.fillRoundRect(barX - 12, barY - 24, barW + 24, 52, 12, 12);
+            g2.setColor(miniboss.isEnfurecido() ? new Color(245, 75, 45) : new Color(220, 175, 65));
+            g2.drawRoundRect(barX - 12, barY - 24, barW + 24, 52, 12, 12);
+
+            g2.setFont(new Font("Serif", Font.BOLD, 14));
+            String tituloBoss = miniboss.isEnfurecido()
+                    ? "OGRO PESADO - FURIA DEL COLOSO (" + miniboss.getVidaActual() + "/" + miniboss.getVidaMaxima() + ")"
+                    : "MINIBOSS: OGRO PESADO (" + miniboss.getVidaActual() + "/" + miniboss.getVidaMaxima() + ")";
+            g2.setColor(miniboss.isEnfurecido() ? new Color(255, 125, 95) : new Color(245, 215, 120));
+            g2.drawString(tituloBoss, barX, barY - 7);
+
+            g2.setColor(new Color(45, 35, 35));
+            g2.fillRect(barX, barY, barW, 14);
+
+            int hpBossW = (int) (barW * ((double) miniboss.getVidaActual() / miniboss.getVidaMaxima()));
+            g2.setColor(miniboss.isEnfurecido() ? new Color(235, 50, 35) : new Color(195, 55, 45));
+            g2.fillRect(barX, barY, hpBossW, 14);
+
+            // Marca del umbral del 50% (Fase 2)
+            g2.setColor(new Color(255, 235, 130));
+            g2.fillRect(barX + barW / 2 - 1, barY - 2, 2, 18);
+
+            // Aviso de ataque especial del miniboss
+            String avisoBoss = miniboss.getAvisoAtaqueHUD();
+            if (!avisoBoss.isEmpty()) {
+                g2.setFont(new Font("SansSerif", Font.BOLD, 14));
+                FontMetrics fmB = g2.getFontMetrics();
+                int wB = fmB.stringWidth(avisoBoss);
+                g2.setColor(new Color(180, 30, 20, 215));
+                g2.fillRoundRect(ANCHO / 2 - wB / 2 - 12, barY + 24, wB + 24, 24, 8, 8);
+                g2.setColor(new Color(255, 235, 120));
+                g2.drawString(avisoBoss, ANCHO / 2 - wB / 2, barY + 41);
+            }
+        }
+
         // Panel Estado Espada / Escudo / Oleada y Enemigos
-        int altoPanelDerecho = (oleadaActual >= 4) ? 180 : 158;
+        int maxOgroPesadoActual = OgroPesado.getMaxEnArena(oleadaActual);
+        boolean mostrarFilaOgroPesado = (maxOgroPesadoActual > 0 || contarOgrosPesadosActivos() > 0);
+        int altoPanelDerecho = 158;
+        if (oleadaActual >= 4) altoPanelDerecho += 22;
+        if (mostrarFilaOgroPesado) altoPanelDerecho += 24;
+
         g2.setColor(new Color(0, 0, 0, 155));
         g2.fillRoundRect(ANCHO - 315, 20, 295, altoPanelDerecho, 12, 12);
 
+        g2.setFont(new Font("SansSerif", Font.BOLD, 14));
         g2.setColor(new Color(240, 200, 80));
         g2.drawString("OLEADA " + oleadaActual + "  (" + bajasEnOleada + "/" + bajasParaSiguienteOleada + " bajas)", ANCHO - 300, 45);
 
@@ -1256,23 +1760,32 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         g2.setColor(new Color(235, 235, 235));
         g2.drawString("ENEMIGOS EN ARENA: " + contarEnemigosActivos() + " / " + getMaxEnemigosSimultaneos() + "  (Bajas: " + enemigosDerrotados + ")", ANCHO - 300, 122);
 
+        int yFilaEnemigo = 146;
         g2.setColor(new Color(165, 225, 150));
-        g2.drawString("Duendes: " + contarDuendesActivos() + " / " + Duende.MAX_EN_ARENA, ANCHO - 300, 146);
+        g2.drawString("Duendes: " + contarDuendesActivos() + " / " + Duende.MAX_EN_ARENA, ANCHO - 300, yFilaEnemigo);
 
         if (oleadaActual >= 4) {
+            yFilaEnemigo += 24;
             g2.setColor(new Color(245, 125, 115));
-            g2.drawString("Ogros ligeros: " + contarOgrosActivos() + " / " + OgroLigero.MAX_EN_ARENA, ANCHO - 300, 170);
+            g2.drawString("Ogros ligeros: " + contarOgrosActivos() + " / " + OgroLigero.MAX_EN_ARENA, ANCHO - 300, yFilaEnemigo);
+        }
+
+        if (mostrarFilaOgroPesado) {
+            yFilaEnemigo += 24;
+            g2.setColor(new Color(235, 195, 95));
+            g2.drawString("Ogros pesados: " + contarOgrosPesadosActivos() + " / " + maxOgroPesadoActual, ANCHO - 300, yFilaEnemigo);
         }
 
         // Anuncio central al iniciar o cambiar de oleada
         if (tiempoAnuncioOleada > 0) {
+            int yAnuncio = (miniboss != null) ? 148 : 85;
             g2.setFont(new Font("Serif", Font.BOLD, 28));
             FontMetrics fmOl = g2.getFontMetrics();
             int wOl = fmOl.stringWidth(anuncioOleada);
             g2.setColor(new Color(0, 0, 0, 175));
-            g2.fillRoundRect(ANCHO / 2 - wOl / 2 - 20, 70, wOl + 40, 44, 12, 12);
+            g2.fillRoundRect(ANCHO / 2 - wOl / 2 - 20, yAnuncio - 30, wOl + 40, 44, 12, 12);
             g2.setColor(new Color(245, 205, 85));
-            g2.drawString(anuncioOleada, ANCHO / 2 - wOl / 2, 100);
+            g2.drawString(anuncioOleada, ANCHO / 2 - wOl / 2, yAnuncio);
         }
 
         if (caballero.estaCercaDeEspada()) {
@@ -1288,9 +1801,9 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             FontMetrics fm = g2.getFontMetrics();
             int w = fm.stringWidth(msg);
             g2.setColor(new Color(0, 0, 0, 160));
-            g2.fillRoundRect(ANCHO / 2 - w / 2 - 14, 24, w + 28, 32, 10, 10);
+            g2.fillRoundRect(ANCHO / 2 - w / 2 - 14, 14, w + 28, 30, 10, 10);
             g2.setColor(new Color(255, 235, 130));
-            g2.drawString(msg, ANCHO / 2 - w / 2, 46);
+            g2.drawString(msg, ANCHO / 2 - w / 2, 35);
         }
 
         double carga = caballero.getProgresoCarga();
@@ -1323,9 +1836,11 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
         g2.setFont(new Font("SansSerif", Font.PLAIN, 12));
         g2.setColor(new Color(0, 0, 0, 125));
-        g2.fillRoundRect(20, ALTO - 44, 595, 26, 8, 8);
+        g2.fillRoundRect(20, ALTO - 44, 675, 26, 8, 8);
         g2.setColor(Color.WHITE);
-        g2.drawString("AWSD: Mover | Clic Der.: Cámara | Clic Izq.: Atacar (2s Pesado) | Q: Bloquear | R: Espada | ESC: Menú", 32, ALTO - 27);
+        String tiempoPesadoTxt = divino ? "0.5s" : "2s";
+        g2.drawString("AWSD: Mover | Clic Der.: Cámara | Clic Izq.: Atacar (" + tiempoPesadoTxt + " Pesado) | Q: Bloquear | R: Espada | E: Inmunidad | ESC: Menú", 32, ALTO - 27);
+
     }
 
     @Override
@@ -1344,8 +1859,11 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
 
         if (code < teclas.length) {
-            if (!teclas[code] && code == KeyEvent.VK_R && caballero.estaVivo()) {
-                caballero.habilidadEspecial(enemigos);
+            if (!teclas[code] && caballero.estaVivo()) {
+                if (code == KeyEvent.VK_R) {
+                } else if (code == KeyEvent.VK_E) {
+                    caballero.activarInmunidadDivina();
+                }
             }
             teclas[code] = true;
         }
@@ -1359,7 +1877,9 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
     }
 
-    @Override public void keyTyped(KeyEvent e) {}
+    @Override
+    public void keyTyped(KeyEvent e) {
+    }
 
     @Override
     public void mousePressed(MouseEvent e) {
@@ -1377,7 +1897,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     @Override
     public void mouseReleased(MouseEvent e) {
         if (SwingUtilities.isLeftMouseButton(e) && caballero.estaVivo()) {
-            caballero.ataquePrincipalSoltado(enemigos);
         } else if (SwingUtilities.isRightMouseButton(e)) {
             clicDerechoMantenido = false;
             ultimoRatonX = -1;
