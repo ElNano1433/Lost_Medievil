@@ -15,9 +15,9 @@ public class Main {
 
             Motor3D motor = new Motor3D();
 
-            MenuInicio menu = new MenuInicio(idPersonaje -> {
+            MenuInicio menu = new MenuInicio((idPersonaje, calidadGrafica) -> {
                 cardLayout.show(contenedor, "JUEGO");
-                motor.iniciarPartida(idPersonaje);
+                motor.iniciarPartida(idPersonaje, calidadGrafica);
                 motor.requestFocusInWindow();
             });
 
