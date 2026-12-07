@@ -1,6 +1,6 @@
 package motor;
 
-import herramientas.MonitorRendimiento; // [DEV-ADMIN]
+
 
 import javax.swing.*;
 import java.awt.*;
@@ -90,7 +90,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
     private Point ratonPos = new Point(-1, -1);
     private final LanzadorPartida alPulsarJugar;
-    private boolean bloqueoAltEnye = false; // [DEV-ADMIN]
+
 
     private static class ChispaMenu {
         double x, y, vy, vx, tamano, alpha;
@@ -316,7 +316,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
     @Override
     protected void paintComponent(Graphics g) {
-        MonitorRendimiento.inicioRender(); // [DEV-ADMIN]
+
 
         super.paintComponent(g);
         Graphics2D g2 = (Graphics2D) g;
@@ -344,8 +344,6 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
             dibujarHistorialVersiones(g2);
         }
 
-        MonitorRendimiento.finRender(0, chispas.size(), calidadSeleccionada.getNombre() + " (Menú)", false, fpsSeleccionado); // [DEV-ADMIN]
-        MonitorRendimiento.dibujarHUD(g2, ANCHO, ALTO); // [DEV-ADMIN]
     }
 
     private void dibujarMenuPrincipal(Graphics2D g2) {
@@ -379,7 +377,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
         g2.setFont(new Font("SansSerif", Font.PLAIN, 13));
         g2.setColor(new Color(150, 145, 135));
-        String pie = "Pulsa ESC durante el combate para volver a este menú  |  Alt + Ñ: Monitor de rendimiento"; // [DEV-ADMIN]
+        String pie = "Pulsa ESC durante el combate para volver a este menú";
         FontMetrics fmPie = g2.getFontMetrics();
         g2.drawString(pie, (ANCHO - fmPie.stringWidth(pie)) / 2, ALTO - 38);
     }
@@ -760,13 +758,6 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
     @Override
     public void keyPressed(KeyEvent e) {
-        if (MonitorRendimiento.esAtajoActivacion(e)) { // [DEV-ADMIN]
-            if (!bloqueoAltEnye) { // [DEV-ADMIN]
-                MonitorRendimiento.alternar(); // [DEV-ADMIN]
-                bloqueoAltEnye = true; // [DEV-ADMIN]
-                repaint(); // [DEV-ADMIN]
-            } // [DEV-ADMIN]
-        } // [DEV-ADMIN]
 
         if (pantallaActual == PantallaMenu.HISTORIAL_VERSIONES) {
             if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
@@ -787,20 +778,11 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
     @Override
     public void keyTyped(KeyEvent e) {
-        if (MonitorRendimiento.esAtajoActivacion(e)) { // [DEV-ADMIN]
-            if (!bloqueoAltEnye) { // [DEV-ADMIN]
-                MonitorRendimiento.alternar(); // [DEV-ADMIN]
-                bloqueoAltEnye = true; // [DEV-ADMIN]
-                repaint(); // [DEV-ADMIN]
-            } // [DEV-ADMIN]
-        } // [DEV-ADMIN]
     }
 
     @Override
     public void keyReleased(KeyEvent e) {
-        if (e.getKeyCode() == KeyEvent.VK_ALT || MonitorRendimiento.esTeclaEnye(e)) { // [DEV-ADMIN]
-            bloqueoAltEnye = false; // [DEV-ADMIN]
-        } // [DEV-ADMIN]
+    
     }
 
     @Override

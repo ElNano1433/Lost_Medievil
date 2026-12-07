@@ -7,8 +7,7 @@ import enemigos.ogropesado.OgroPesado;
 import entidades.Entidad;
 import entidades.Personaje;
 import escenario.Coliseo;
-import herramientas.ModoAdminDev; // [DEV-ADMIN]
-import herramientas.MonitorRendimiento; // [DEV-ADMIN]
+
 
 import javax.swing.*;
 import java.awt.*;
@@ -106,7 +105,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     private int ultimoRatonY = -1;
     private boolean miradaFijaCamara = false;
     private boolean ctrlIzquierdoPresionado = false;
-    private boolean bloqueoAltEnye = false; // [DEV-ADMIN]
 
     // Animaciones globales, partículas y ondas de impacto
     private double tiempoGlobal = 0.0;
@@ -423,7 +421,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         ultimoRatonY = -1;
         miradaFijaCamara = false;
         ctrlIzquierdoPresionado = false;
-        bloqueoAltEnye = false; // [DEV-ADMIN]
+
         camYaw = 0.0;
         camPitch = 0.36;
         distanciaCamara = 7.2;
@@ -995,7 +993,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     @Override
     protected void paintComponent(Graphics g) {
-        MonitorRendimiento.inicioRender(); // [DEV-ADMIN]
 
         super.paintComponent(g);
         Graphics2D g2 = (Graphics2D) g;
@@ -1069,14 +1066,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
 
         dibujarBarrasEnemigos(g2);
-
-        MonitorRendimiento.finRender( // [DEV-ADMIN]
-            listaRender.size(), // [DEV-ADMIN]
-            particulas.size(), // [DEV-ADMIN]
-            calidadGrafica.getNombre(), // [DEV-ADMIN]
-            isTercerHiloActivo(), // [DEV-ADMIN]
-            fpsObjetivo // [DEV-ADMIN]
-        ); // [DEV-ADMIN]
 
         dibujarHUD(g2);
     }
@@ -2470,8 +2459,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         // HUD específico del Caballero
         motorCaballero.dibujarHUD(g2, ANCHO, ALTO, miradaFijaCamara);
 
-        // Monitor de Rendimiento en vivo (Alt + Ñ)
-        MonitorRendimiento.dibujarHUD(g2, ANCHO, ALTO); // [DEV-ADMIN]
 
         // Etiqueta de calidad gráfica, FPS objetivo y estado del 3er hilo de CPU
         g2.setFont(new Font("SansSerif", Font.BOLD, 12));
@@ -2523,20 +2510,12 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             g2.drawString(subFin, (ANCHO - fmSub.stringWidth(subFin)) / 2, ALTO / 2 + 30);
         }
 
-        ModoAdminDev.dibujarIndicadorHUD(g2, ANCHO); // [DEV-ADMIN]
     }
 
     @Override
     public void keyPressed(KeyEvent e) {
         int code = e.getKeyCode();
 
-        if (MonitorRendimiento.esAtajoActivacion(e)) { // [DEV-ADMIN]
-            if (!bloqueoAltEnye) { // [DEV-ADMIN]
-                MonitorRendimiento.alternar(); // [DEV-ADMIN]
-                bloqueoAltEnye = true; // [DEV-ADMIN]
-            } // [DEV-ADMIN]
-            return; // [DEV-ADMIN]
-        } // [DEV-ADMIN]
 
         if (code == KeyEvent.VK_CONTROL && e.getKeyLocation() == KeyEvent.KEY_LOCATION_LEFT) {
             if (!ctrlIzquierdoPresionado && jugador.estaVivo()) {
@@ -2568,10 +2547,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     public void keyReleased(KeyEvent e) {
         int code = e.getKeyCode();
 
-        if (code == KeyEvent.VK_ALT || MonitorRendimiento.esTeclaEnye(e)) { // [DEV-ADMIN]
-            bloqueoAltEnye = false; // [DEV-ADMIN]
-        } // [DEV-ADMIN]
-
+ 
         if (code == KeyEvent.VK_CONTROL && e.getKeyLocation() == KeyEvent.KEY_LOCATION_LEFT) {
             ctrlIzquierdoPresionado = false;
         }
@@ -2584,14 +2560,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     @Override
     public void keyTyped(KeyEvent e) {
-        if (MonitorRendimiento.esAtajoActivacion(e)) { // [DEV-ADMIN]
-            if (!bloqueoAltEnye) { // [DEV-ADMIN]
-                MonitorRendimiento.alternar(); // [DEV-ADMIN]
-                bloqueoAltEnye = true; // [DEV-ADMIN]
-            } // [DEV-ADMIN]
-            return; // [DEV-ADMIN]
-        } // [DEV-ADMIN]
-        motorCaballero.procesarKeyTyped(e);
+             motorCaballero.procesarKeyTyped(e);
     }
 
     @Override

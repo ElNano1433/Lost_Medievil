@@ -3,7 +3,6 @@ package motor;
 import entidades.Entidad;
 import entidades.Personaje;
 import escenario.Coliseo;
-import herramientas.ModoAdminDev; // [DEV-ADMIN]
 import personajes.caballero.Caballero;
 
 import javax.swing.*;
@@ -59,11 +58,9 @@ public class Motor3DCaballero {
             coliseo.resolverColisiones(caballero);
         }
 
-        ModoAdminDev.mantenerInmortalidad(caballero); // [DEV-ADMIN]
     }
 
     public void actualizarPostEnemigos(List<Entidad> enemigos, double dt) {
-        ModoAdminDev.mantenerInmortalidad(caballero); // [DEV-ADMIN]
         generarEfectos(enemigos, dt);
     }
 
@@ -78,12 +75,10 @@ public class Motor3DCaballero {
     }
 
     public void procesarKeyPressed(KeyEvent e, boolean[] teclas, List<Entidad> enemigos) {
-        ModoAdminDev.procesarKeyPressed(e, caballero); // [DEV-ADMIN]
         int code = e.getKeyCode();
 
         if (code < teclas.length && !teclas[code] && caballero.estaVivo()) {
             if (code == KeyEvent.VK_R) {
-                ModoAdminDev.ejecutarConDanioAdmin(enemigos, () -> caballero.habilidadEspecial(enemigos)); // [DEV-ADMIN]
             } else if (code == KeyEvent.VK_E) {
                 caballero.activarInmunidadDivina();
             }
@@ -91,11 +86,9 @@ public class Motor3DCaballero {
     }
 
     public void procesarKeyReleased(KeyEvent e) {
-        ModoAdminDev.procesarKeyReleased(e); // [DEV-ADMIN]
     }
 
     public void procesarKeyTyped(KeyEvent e) {
-        ModoAdminDev.procesarKeyTyped(e, caballero); // [DEV-ADMIN]
     }
 
     public void procesarMousePressed(MouseEvent e) {
@@ -106,7 +99,6 @@ public class Motor3DCaballero {
 
     public void procesarMouseReleased(MouseEvent e, List<Entidad> enemigos) {
         if (caballero.estaVivo() && SwingUtilities.isLeftMouseButton(e)) {
-            ModoAdminDev.ejecutarConDanioAdmin(enemigos, () -> caballero.ataquePrincipalSoltado(enemigos)); // [DEV-ADMIN]
         }
     }
 
