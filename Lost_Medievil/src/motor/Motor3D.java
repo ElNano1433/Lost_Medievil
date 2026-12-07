@@ -7,26 +7,51 @@ import enemigos.ogropesado.OgroPesado;
 import entidades.Entidad;
 import entidades.Personaje;
 import escenario.Coliseo;
-import personajes.caballero.Caballero;
+
 
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListener, MouseMotionListener, MouseWheelListener {
+
+    public enum CalidadGrafica {
+        PATATA("PATATA"),
+        NORMAL("Normal"),
+        PLUS_ULTRA("Plus Ultra");
+
+        private final String nombre;
+
+        CalidadGrafica(String nombre) {
+            this.nombre = nombre;
+        }
+
+        public String getNombre() {
+            return nombre;
+        }
+    }
 
     private final int ANCHO = 1024;
     private final int ALTO = 720;
     private final double FOV = 680.0;
     private final double Z_NEAR = 0.35;
 
+    private CalidadGrafica calidadGrafica = CalidadGrafica.NORMAL;
+
+    // Control de tasa de fotogramas objetivo (60 o 90 FPS)
+    private static volatile int fpsObjetivoGlobal = 60;
+    private volatile int fpsObjetivo = 60;
+
     private Coliseo coliseo;
-    private Caballero caballero;
+    private Motor3DCaballero motorCaballero;
+    private Personaje jugador;
     private List<Entidad> enemigos = new ArrayList<>();
     private Random random = new Random();
 
@@ -34,6 +59,21 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     private volatile boolean enEjecucion = false;
     private Runnable alVolverAlMenu;
     private String personajeActualId = "caballero";
+
+    // Tercer hilo de CPU (activo ÚNICAMENTE en CalidadGrafica.PLUS_ULTRA)
+    private volatile boolean tercerHiloActivo = false;
+    private Thread hiloPlusUltra;
+    private final AtomicReference<List<Poligono3D>> mallaColiseoPlusUltra = new AtomicReference<>(null);
+    private final List<Particula> colaChispasHilo3 = new ArrayList<>();
+    private volatile EstadoCamaraSnapshot snapshotCamara;
+
+    // Texturas procedurales exclusivas de Plus Ultra
+    private boolean texturasCargadas = false;
+    private TexturePaint texturaArena;
+    private TexturePaint texturaPiedraMuro;
+    private TexturePaint texturaMarmolColumna;
+    private TexturePaint texturaMadera;
+    private TexturePaint texturaTelaEstandarte;
 
     private int oleadaActual = 1;
     private int bajasEnOleada = 0;
@@ -46,7 +86,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     private double temporizadorSpawnOgroPesado = 0.0;
     private int enemigosDerrotados = 0;
 
-    // Cámara orbital siempre enfocada al caballero
+    // Cámara orbital siempre enfocada al jugador
     private double camX, camY, camZ;
     private double camYaw = 0.0;
     private double camPitch = 0.36;
@@ -63,35 +103,62 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     private boolean clicDerechoMantenido = false;
     private int ultimoRatonX = -1;
     private int ultimoRatonY = -1;
+    private boolean miradaFijaCamara = false;
+    private boolean ctrlIzquierdoPresionado = false;
 
     // Animaciones globales, partículas y ondas de impacto
     private double tiempoGlobal = 0.0;
-    private double temporizadorPolvoPasos = 0.0;
     private List<Particula> particulas = new ArrayList<>();
     private List<OndaChoque> ondas = new ArrayList<>();
 
-    private static class Poligono3D {
+    private static class EstadoCamaraSnapshot {
+        final double camX, camY, camZ;
+        final double camFx, camFy, camFz;
+        final double camRx, camRy, camRz;
+        final double camUx, camUy, camUz;
+        final double tiempo;
+
+        EstadoCamaraSnapshot(double camX, double camY, double camZ,
+                             double camFx, double camFy, double camFz,
+                             double camRx, double camRy, double camRz,
+                             double camUx, double camUy, double camUz,
+                             double tiempo) {
+            this.camX = camX; this.camY = camY; this.camZ = camZ;
+            this.camFx = camFx; this.camFy = camFy; this.camFz = camFz;
+            this.camRx = camRx; this.camRy = camRy; this.camRz = camRz;
+            this.camUx = camUx; this.camUy = camUy; this.camUz = camUz;
+            this.tiempo = tiempo;
+        }
+    }
+
+    public static class Poligono3D {
         Polygon poly;
         Color color;
         Color colorBorde;
+        Paint textura;
         double profundidadMedia;
 
-        Poligono3D(Polygon poly, Color color, Color colorBorde, double profundidadMedia) {
+        public Poligono3D(Polygon poly, Color color, Color colorBorde, double profundidadMedia) {
+            this(poly, color, colorBorde, null, profundidadMedia);
+        }
+
+        public Poligono3D(Polygon poly, Color color, Color colorBorde, Paint textura, double profundidadMedia) {
             this.poly = poly;
             this.color = color;
             this.colorBorde = colorBorde;
+            this.textura = textura;
             this.profundidadMedia = profundidadMedia;
         }
     }
 
-    private static class Particula {
+    public static class Particula {
         double x, y, z, vx, vy, vz;
         double vida, vidaMax, tamano;
         Color color;
         boolean gravedad;
 
-        Particula(double x, double y, double z, double vx, double vy, double vz,
-                  double vidaMax, double tamano, Color color, boolean gravedad) {
+        public Particula(double x, double y, double z, double vx, double vy, double vz,
+                         double vidaMax, double tamano, Color color, boolean gravedad) {
             this.x = x; this.y = y; this.z = z;
             this.vx = vx; this.vy = vy; this.vz = vz;
             this.vida = vidaMax; this.vidaMax = vidaMax;
@@ -99,11 +166,11 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
     }
 
-    private static class OndaChoque {
+    public static class OndaChoque {
         double x, z, radio, radioMax, vida, vidaMax;
         Color color;
 
-        OndaChoque(double x, double z, double radioMax, double vidaMax, Color color) {
+        public OndaChoque(double x, double z, double radioMax, double vidaMax, Color color) {
             this.x = x; this.z = z;
             this.radio = 0.5; this.radioMax = radioMax;
             this.vida = vidaMax; this.vidaMax = vidaMax;
@@ -120,40 +187,221 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         addMouseWheelListener(this);
 
         coliseo = new Coliseo();
-        caballero = new Caballero(0, 0);
+        motorCaballero = new Motor3DCaballero(this, 0, 0);
+        jugador = motorCaballero.getCaballero();
         inicializarMotasAmbientales();
+    }
+
+    public static void setFpsObjetivoGlobal(int fps) {
+        fpsObjetivoGlobal = (fps == 90) ? 90 : 60;
+    }
+
+    public void setFpsObjetivo(int fps) {
+        this.fpsObjetivo = (fps == 90) ? 90 : 60;
+        fpsObjetivoGlobal = this.fpsObjetivo;
+    }
+
+    public int getFpsObjetivo() {
+        return fpsObjetivo;
+    }
+
+    public void setCalidadGrafica(CalidadGrafica calidadGrafica) {
+        this.calidadGrafica = (calidadGrafica != null) ? calidadGrafica : CalidadGrafica.NORMAL;
+        if (this.calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            inicializarTexturasPlusUltra();
+        }
+    }
+
+    public CalidadGrafica getCalidadGrafica() {
+        return calidadGrafica;
+    }
+
+    public boolean isTercerHiloActivo() {
+        return tercerHiloActivo && hiloPlusUltra != null && hiloPlusUltra.isAlive();
     }
 
     public void setAlVolverAlMenu(Runnable alVolverAlMenu) {
         this.alVolverAlMenu = alVolverAlMenu;
     }
 
+    // --- GENERACIÓN DE TEXTURAS PROCEDURALES (SOLO PLUS ULTRA) ---
+
+    private synchronized void inicializarTexturasPlusUltra() {
+        if (texturasCargadas) return;
+
+        Random rngTex = new Random(2026L);
+
+        BufferedImage imgArena = new BufferedImage(96, 96, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D ga = imgArena.createGraphics();
+        for (int y = 0; y < 96; y += 2) {
+            for (int x = 0; x < 96; x += 2) {
+                int v = rngTex.nextInt(3);
+                if (v == 0) {
+                    ga.setColor(new Color(255, 238, 185, 34));
+                } else if (v == 1) {
+                    ga.setColor(new Color(145, 112, 62, 36));
+                } else {
+                    ga.setColor(new Color(195, 160, 102, 20));
+                }
+                ga.fillRect(x, y, 2, 2);
+            }
+        }
+        ga.setColor(new Color(120, 92, 52, 48));
+        for (int i = 0; i < 42; i++) {
+            ga.fillOval(rngTex.nextInt(94), rngTex.nextInt(94), 3, 2);
+        }
+        ga.dispose();
+        texturaArena = new TexturePaint(imgArena, new Rectangle(0, 0, 96, 96));
+
+        BufferedImage imgPiedra = new BufferedImage(96, 96, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D gp = imgPiedra.createGraphics();
+        for (int y = 0; y < 96; y += 3) {
+            for (int x = 0; x < 96; x += 3) {
+                gp.setColor(rngTex.nextBoolean() ? new Color(255, 248, 232, 24) : new Color(65, 55, 42, 28));
+                gp.fillRect(x, y, 3, 3);
+            }
+        }
+        gp.setColor(new Color(52, 42, 32, 72));
+        for (int fila = 0; fila < 4; fila++) {
+            int yLinea = fila * 24;
+            gp.drawLine(0, yLinea, 96, yLinea);
+            int offset = (fila % 2 == 0) ? 0 : 24;
+            gp.drawLine(offset, yLinea, offset, yLinea + 24);
+            gp.drawLine((offset + 48) % 96, yLinea, (offset + 48) % 96, yLinea + 24);
+        }
+        gp.dispose();
+        texturaPiedraMuro = new TexturePaint(imgPiedra, new Rectangle(0, 0, 96, 96));
+
+        BufferedImage imgMarmol = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D gm = imgMarmol.createGraphics();
+        for (int x = 0; x < 64; x += 8) {
+            gm.setColor(new Color(70, 62, 54, 52));
+            gm.fillRect(x, 0, 2, 64);
+            gm.setColor(new Color(255, 250, 240, 42));
+            gm.fillRect(x + 2, 0, 3, 64);
+        }
+        gm.setColor(new Color(130, 120, 108, 38));
+        gm.drawLine(4, 0, 18, 64);
+        gm.drawLine(42, 0, 29, 64);
+        gm.dispose();
+        texturaMarmolColumna = new TexturePaint(imgMarmol, new Rectangle(0, 0, 64, 64));
+
+        BufferedImage imgMadera = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D gmad = imgMadera.createGraphics();
+        for (int x = 0; x < 64; x += 4) {
+            gmad.setColor((x % 8 == 0) ? new Color(35, 20, 10, 58) : new Color(150, 105, 62, 32));
+            gmad.fillRect(x, 0, 2, 64);
+        }
+        gmad.dispose();
+        texturaMadera = new TexturePaint(imgMadera, new Rectangle(0, 0, 64, 64));
+
+        BufferedImage imgTela = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D gt = imgTela.createGraphics();
+        gt.setColor(new Color(255, 215, 95, 36));
+        for (int i = 0; i < 32; i += 4) {
+            gt.drawLine(i, 0, i, 32);
+            gt.drawLine(0, i, 32, i);
+        }
+        gt.dispose();
+        texturaTelaEstandarte = new TexturePaint(imgTela, new Rectangle(0, 0, 32, 32));
+
+        texturasCargadas = true;
+    }
+
+    // --- MÉTODOS PUENTE PARA MÓDULOS DE PERSONAJES ---
+
+    public double getTiempoGlobal() {
+        return tiempoGlobal;
+    }
+
+    public void setSacudidaCamara(double intensidad) {
+        this.sacudidaCamara = intensidad;
+    }
+
+    public void agregarParticula(Particula p) {
+        if (calidadGrafica == CalidadGrafica.PATATA) {
+            if (particulas.size() >= 18 || random.nextInt(3) != 0) {
+                return;
+            }
+            this.particulas.add(p);
+            return;
+        }
+
+        this.particulas.add(p);
+
+        if (calidadGrafica == CalidadGrafica.PLUS_ULTRA && particulas.size() < 260 && random.nextBoolean()) {
+            this.particulas.add(new Particula(
+                p.x + (random.nextDouble() - 0.5) * 0.25,
+                p.y + (random.nextDouble() - 0.5) * 0.25,
+                p.z + (random.nextDouble() - 0.5) * 0.25,
+                p.vx * 0.75 + (random.nextDouble() - 0.5) * 0.6,
+                p.vy * 0.85 + 0.2,
+                p.vz * 0.75 + (random.nextDouble() - 0.5) * 0.6,
+                p.vidaMax * 0.85,
+                p.tamano * 0.75,
+                p.color.brighter(),
+                p.gravedad
+            ));
+        }
+    }
+
+    public void agregarOnda(OndaChoque o) {
+        this.ondas.add(o);
+    }
+
     private void inicializarMotasAmbientales() {
         particulas.clear();
-        for (int i = 0; i < 35; i++) {
+        if (calidadGrafica == CalidadGrafica.PATATA) {
+            return;
+        }
+
+        int cantidadMotas = (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 85 : 35;
+        for (int i = 0; i < cantidadMotas; i++) {
             double ang = random.nextDouble() * Math.PI * 2;
             double dist = random.nextDouble() * 20.0;
             particulas.add(new Particula(
                 Math.cos(ang) * dist, 0.5 + random.nextDouble() * 4.5, Math.sin(ang) * dist,
                 (random.nextDouble() - 0.5) * 0.3, 0.05 + random.nextDouble() * 0.1, (random.nextDouble() - 0.5) * 0.3,
-                5.0 + random.nextDouble() * 5.0, 0.06, new Color(255, 240, 200, 140), false
+                5.0 + random.nextDouble() * 5.0,
+                (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 0.075 : 0.06,
+                new Color(255, 240, 200, (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 180 : 140),
+                false
             ));
         }
+    }
+
+    public void iniciarPartida(String idPersonaje, CalidadGrafica calidad, int fpsObjetivo) {
+        setFpsObjetivo(fpsObjetivo);
+        iniciarPartida(idPersonaje, calidad);
+    }
+
+    public void iniciarPartida(String idPersonaje, CalidadGrafica calidad) {
+        setCalidadGrafica(calidad);
+        iniciarPartida(idPersonaje);
     }
 
     public void iniciarPartida(String idPersonaje) {
         detener();
         this.personajeActualId = idPersonaje;
+        this.fpsObjetivo = fpsObjetivoGlobal;
+
+        if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            inicializarTexturasPlusUltra();
+        }
 
         switch (idPersonaje) {
             case "caballero":
             default:
-                caballero = new Caballero(0, 0);
+                motorCaballero = new Motor3DCaballero(this, 0, 0);
+                jugador = motorCaballero.getCaballero();
                 break;
         }
 
         enemigos.clear();
         ondas.clear();
+        synchronized (colaChispasHilo3) {
+            colaChispasHilo3.clear();
+        }
         inicializarMotasAmbientales();
 
         enemigosDerrotados = 0;
@@ -171,18 +419,87 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         clicDerechoMantenido = false;
         ultimoRatonX = -1;
         ultimoRatonY = -1;
+        miradaFijaCamara = false;
+        ctrlIzquierdoPresionado = false;
+
         camYaw = 0.0;
         camPitch = 0.36;
         distanciaCamara = 7.2;
         sacudidaCamara = 0.0;
 
+        actualizarCamaraOrbital();
         enEjecucion = true;
-        Thread hiloJuego = new Thread(this);
+
+        Thread hiloJuego = new Thread(this, "LostMedievil-CPU2-Simulacion");
         hiloJuego.start();
+
+        if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            tercerHiloActivo = true;
+            hiloPlusUltra = new Thread(this::bucleTercerHiloPlusUltra, "LostMedievil-CPU3-PlusUltra");
+            hiloPlusUltra.setDaemon(true);
+            hiloPlusUltra.start();
+        } else {
+            tercerHiloActivo = false;
+            hiloPlusUltra = null;
+            mallaColiseoPlusUltra.set(null);
+        }
     }
 
     public void detener() {
         enEjecucion = false;
+        tercerHiloActivo = false;
+        if (hiloPlusUltra != null) {
+            hiloPlusUltra.interrupt();
+            hiloPlusUltra = null;
+        }
+        mallaColiseoPlusUltra.set(null);
+    }
+
+    private void bucleTercerHiloPlusUltra() {
+        Random rngHilo3 = new Random();
+        int contadorCiclos = 0;
+
+        while (enEjecucion && tercerHiloActivo && calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            EstadoCamaraSnapshot snap = snapshotCamara;
+            if (snap != null) {
+                List<Poligono3D> loteColiseo = new ArrayList<>(1800);
+                construirColiseoPlusUltraConSnapshot(loteColiseo, snap);
+                loteColiseo.sort(Comparator.comparingDouble((Poligono3D p) -> p.profundidadMedia).reversed());
+                mallaColiseoPlusUltra.set(loteColiseo);
+
+                contadorCiclos++;
+                if (contadorCiclos % 4 == 0) {
+                    int seg = coliseo.segmentosMuro;
+                    double rAnt = coliseo.radioArena - 0.45;
+                    int idx = rngHilo3.nextInt(seg / 2) * 2;
+                    double aMid = (2 * Math.PI / seg) * (idx + 0.5);
+                    Particula brasa = new Particula(
+                        Math.cos(aMid) * rAnt,
+                        4.25,
+                        Math.sin(aMid) * rAnt,
+                        (rngHilo3.nextDouble() - 0.5) * 0.45,
+                        0.9 + rngHilo3.nextDouble() * 0.9,
+                        (rngHilo3.nextDouble() - 0.5) * 0.45,
+                        1.4,
+                        0.08,
+                        new Color(255, 165, 55, 210),
+                        false
+                    );
+                    synchronized (colaChispasHilo3) {
+                        if (colaChispasHilo3.size() < 40) {
+                            colaChispasHilo3.add(brasa);
+                        }
+                    }
+                }
+            }
+
+            try {
+                Thread.sleep(fpsObjetivo >= 90 ? 10 : 14);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
     }
 
     private void mostrarAnuncioOleada(String texto, double duracion) {
@@ -194,17 +511,30 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     public void run() {
         long ultimoTiempo = System.nanoTime();
         while (enEjecucion) {
-            long ahora = System.nanoTime();
-            double deltaTiempo = Math.min(0.05, (ahora - ultimoTiempo) / 1_000_000_000.0);
-            ultimoTiempo = ahora;
+            long inicioFrameNs = System.nanoTime();
+            double deltaTiempo = Math.min(0.05, (inicioFrameNs - ultimoTiempo) / 1_000_000_000.0);
+            ultimoTiempo = inicioFrameNs;
 
             actualizar(deltaTiempo);
             repaint();
 
-            try {
-                Thread.sleep(16);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
+            long nsPorFrame = 1_000_000_000L / Math.max(30, fpsObjetivo);
+            long tiempoTranscurridoNs = System.nanoTime() - inicioFrameNs;
+            long esperaNs = nsPorFrame - tiempoTranscurridoNs;
+
+            if (esperaNs > 0) {
+                long esperaMs = esperaNs / 1_000_000L;
+                if (esperaMs > 1) {
+                    try {
+                        Thread.sleep(esperaMs - 1);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                while (enEjecucion && (System.nanoTime() - inicioFrameNs) < nsPorFrame) {
+                    Thread.yield();
+                }
             }
         }
     }
@@ -252,7 +582,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         double minDist = Double.MAX_VALUE;
         for (Entidad e : enemigos) {
             if (e instanceof OgroPesado && ((OgroPesado) e).estaVivo()) {
-                double d = caballero.distanciaA(e);
+                double d = jugador.distanciaA(e);
                 if (d < minDist) {
                     minDist = d;
                     masCercano = (OgroPesado) e;
@@ -268,11 +598,9 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             tiempoAnuncioOleada -= dt;
         }
 
-        if (caballero.estaVivo()) {
-            // Fin de oleada: curar 15% de vida máxima y avanzar a la siguiente
+        if (jugador.estaVivo()) {
             if (bajasEnOleada >= bajasParaSiguienteOleada) {
-                int hpCurados = caballero.curarPorcentaje(0.15);
-                generarEfectoCuracionCaballero();
+                int hpCurados = motorCaballero.curarFinOleada(0.15);
 
                 oleadaActual++;
                 bajasEnOleada = 0;
@@ -297,14 +625,12 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                 }
             }
 
-            // 1. Generación de Duendes
             temporizadorSpawnDuende -= dt;
             if (temporizadorSpawnDuende <= 0) {
                 intentarSpawnearDuende();
                 temporizadorSpawnDuende = Math.max(1.8, 4.5 - (oleadaActual - 1) * 0.25);
             }
 
-            // 2. Generación de Ogros ligeros desde Oleada 4
             if (oleadaActual >= 4) {
                 temporizadorSpawnOgro -= dt;
                 if (temporizadorSpawnOgro <= 0) {
@@ -313,7 +639,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                 }
             }
 
-            // 3. Generación de Ogros pesados desde Oleada 7 (solo oleadas impares)
             if (oleadaActual >= OgroPesado.OLEADA_APARICION && oleadaActual % 2 == 1) {
                 temporizadorSpawnOgroPesado -= dt;
                 if (temporizadorSpawnOgroPesado <= 0) {
@@ -321,30 +646,26 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                     temporizadorSpawnOgroPesado = Math.max(4.5, 7.5 - (oleadaActual - 7) * 0.25);
                 }
             }
+        }
 
-            // Bloqueo con Q
-            caballero.setBloqueando(teclas[KeyEvent.VK_Q]);
+        motorCaballero.actualizar(teclas, camYaw, coliseo, dt);
 
-            // Movimiento AWSD relativo a la cámara
-            double avance = 0, lateral = 0;
-            if (teclas[KeyEvent.VK_W]) avance += 1;
-            if (teclas[KeyEvent.VK_S]) avance -= 1;
-            if (teclas[KeyEvent.VK_D]) lateral += 1;
-            if (teclas[KeyEvent.VK_A]) lateral -= 1;
-
-            caballero.mover(avance, lateral, camYaw, dt);
-
-            if (caballero.isBloqueando() || caballero.isCargandoAtaque()
-                    || caballero.getAnimacionActual() != Caballero.TipoAnimacion.NINGUNA) {
-                caballero.rotarSuavementeHacia(camYaw, 15.0 * dt);
-            }
-
-            caballero.actualizar(dt);
-            coliseo.resolverColisiones(caballero);
+        if (jugador.estaVivo() && miradaFijaCamara) {
+            jugador.rotacionY = camYaw;
         }
 
         actualizarEnemigos(dt);
-        generarEfectosCaballero(dt);
+        motorCaballero.actualizarPostEnemigos(enemigos, dt);
+
+        if (tercerHiloActivo) {
+            synchronized (colaChispasHilo3) {
+                if (!colaChispasHilo3.isEmpty()) {
+                    particulas.addAll(colaChispasHilo3);
+                    colaChispasHilo3.clear();
+                }
+            }
+        }
+
         actualizarParticulasYOndas(dt);
 
         if (sacudidaCamara > 0) {
@@ -352,23 +673,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
 
         actualizarCamaraOrbital();
-    }
-
-    private void generarEfectoCuracionCaballero() {
-        ondas.add(new OndaChoque(caballero.x, caballero.z, 2.8, 0.55, new Color(75, 235, 115)));
-        for (int i = 0; i < 20; i++) {
-            double ang = (2 * Math.PI / 20) * i;
-            double radio = 0.55 + random.nextDouble() * 0.35;
-            particulas.add(new Particula(
-                caballero.x + Math.cos(ang) * radio,
-                0.2 + random.nextDouble() * 0.6,
-                caballero.z + Math.sin(ang) * radio,
-                Math.cos(ang) * 0.4,
-                1.8 + random.nextDouble() * 1.4,
-                Math.sin(ang) * 0.4,
-                0.75, 0.13, new Color(80, 245, 120, 230), false
-            ));
-        }
     }
 
     private double[] obtenerPosicionPuertaAleatoria() {
@@ -384,15 +688,18 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
         double[] pos = obtenerPosicionPuertaAleatoria();
         Duende nuevo = new Duende(pos[0], pos[1]);
-        nuevo.rotacionY = Math.atan2(caballero.x - pos[0], caballero.z - pos[1]);
+        nuevo.rotacionY = Math.atan2(jugador.x - pos[0], jugador.z - pos[1]);
         enemigos.add(nuevo);
 
-        for (int i = 0; i < 6; i++) {
-            particulas.add(new Particula(
-                pos[0], 0.3 + random.nextDouble() * 0.6, pos[1],
-                (random.nextDouble() - 0.5) * 1.5, 0.5 + random.nextDouble(), (random.nextDouble() - 0.5) * 1.5,
-                0.5, 0.14, new Color(195, 170, 125, 180), true
-            ));
+        if (calidadGrafica != CalidadGrafica.PATATA) {
+            int cant = (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 10 : 6;
+            for (int i = 0; i < cant; i++) {
+                particulas.add(new Particula(
+                    pos[0], 0.3 + random.nextDouble() * 0.6, pos[1],
+                    (random.nextDouble() - 0.5) * 1.5, 0.5 + random.nextDouble(), (random.nextDouble() - 0.5) * 1.5,
+                    0.5, 0.14, new Color(195, 170, 125, 180), true
+                ));
+            }
         }
     }
 
@@ -403,15 +710,18 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
         double[] pos = obtenerPosicionPuertaAleatoria();
         OgroLigero ogro = new OgroLigero(pos[0], pos[1]);
-        ogro.rotacionY = Math.atan2(caballero.x - pos[0], caballero.z - pos[1]);
+        ogro.rotacionY = Math.atan2(jugador.x - pos[0], jugador.z - pos[1]);
         enemigos.add(ogro);
 
-        for (int i = 0; i < 10; i++) {
-            particulas.add(new Particula(
-                pos[0], 0.4 + random.nextDouble() * 0.9, pos[1],
-                (random.nextDouble() - 0.5) * 2.0, 0.7 + random.nextDouble() * 1.2, (random.nextDouble() - 0.5) * 2.0,
-                0.65, 0.18, new Color(200, 140, 110, 190), true
-            ));
+        if (calidadGrafica != CalidadGrafica.PATATA) {
+            int cant = (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 16 : 10;
+            for (int i = 0; i < cant; i++) {
+                particulas.add(new Particula(
+                    pos[0], 0.4 + random.nextDouble() * 0.9, pos[1],
+                    (random.nextDouble() - 0.5) * 2.0, 0.7 + random.nextDouble() * 1.2, (random.nextDouble() - 0.5) * 2.0,
+                    0.65, 0.18, new Color(200, 140, 110, 190), true
+                ));
+            }
         }
     }
 
@@ -423,12 +733,15 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
         double[] pos = obtenerPosicionPuertaAleatoria();
         OgroPesado ogroPesado = new OgroPesado(pos[0], pos[1]);
-        ogroPesado.rotacionY = Math.atan2(caballero.x - pos[0], caballero.z - pos[1]);
+        ogroPesado.rotacionY = Math.atan2(jugador.x - pos[0], jugador.z - pos[1]);
         enemigos.add(ogroPesado);
 
         sacudidaCamara = Math.max(sacudidaCamara, 0.45);
         ondas.add(new OndaChoque(pos[0], pos[1], 3.4, 0.55, new Color(215, 150, 65)));
-        for (int i = 0; i < 18; i++) {
+
+        int cant = (calidadGrafica == CalidadGrafica.PATATA) ? 4
+                 : (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 28 : 18;
+        for (int i = 0; i < cant; i++) {
             particulas.add(new Particula(
                 pos[0], 0.5 + random.nextDouble() * 1.1, pos[1],
                 (random.nextDouble() - 0.5) * 2.5, 0.9 + random.nextDouble() * 1.5, (random.nextDouble() - 0.5) * 2.5,
@@ -447,7 +760,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                 if (!enemigo.estaVivo()) {
                     enemigosDerrotados++;
                     bajasEnOleada++;
-                    caballero.registrarBajaEnemigo();
+                    motorCaballero.registrarBajaEnemigo();
 
                     Color colParticula;
                     int cantParticulas = 14;
@@ -462,6 +775,12 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                         colParticula = new Color(120, 155, 105, 220);
                     }
 
+                    if (calidadGrafica == CalidadGrafica.PATATA) {
+                        cantParticulas = Math.max(3, cantParticulas / 5);
+                    } else if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+                        cantParticulas = (int) (cantParticulas * 1.6);
+                    }
+
                     for (int i = 0; i < cantParticulas; i++) {
                         particulas.add(new Particula(
                             enemigo.x, 0.7 + random.nextDouble() * 0.9, enemigo.z,
@@ -473,7 +792,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                     continue;
                 }
 
-                enemigo.actualizarIA(caballero, enemigos, dt);
+                enemigo.actualizarIA(motorCaballero.getCaballero(), enemigos, dt);
 
                 if (enemigo instanceof OgroPesado) {
                     OgroPesado op = (OgroPesado) enemigo;
@@ -486,12 +805,15 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     }
 
     private void procesarEventosMiniboss(OgroPesado op) {
-        // 1. Transición a Fase 2 (Furia)
+        boolean esPatata = (calidadGrafica == CalidadGrafica.PATATA);
+        boolean esPlus = (calidadGrafica == CalidadGrafica.PLUS_ULTRA);
+
         if (op.consumirEventoEnfurecer()) {
             sacudidaCamara = Math.max(sacudidaCamara, 0.75);
             ondas.add(new OndaChoque(op.x, op.z, 5.0, 0.65, new Color(235, 65, 45)));
-            for (int i = 0; i < 28; i++) {
-                double ang = (2 * Math.PI / 28) * i;
+            int cant = esPatata ? 6 : (esPlus ? 42 : 28);
+            for (int i = 0; i < cant; i++) {
+                double ang = (2 * Math.PI / cant) * i;
                 double vel = 1.5 + random.nextDouble() * 3.2;
                 particulas.add(new Particula(
                     op.x + Math.cos(ang) * 0.5, 0.4 + random.nextDouble() * 1.6, op.z + Math.sin(ang) * 0.5,
@@ -501,28 +823,30 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             }
         }
 
-        // 2. Tajo horizontal
         if (op.consumirEventoGolpeTajo()) {
             sacudidaCamara = Math.max(sacudidaCamara, 0.40);
-            double impX = op.x + Math.sin(op.rotacionY) * 1.8;
-            double impZ = op.z + Math.cos(op.rotacionY) * 1.8;
-            for (int i = 0; i < 10; i++) {
-                particulas.add(new Particula(
-                    impX, 1.1, impZ,
-                    (random.nextDouble() - 0.5) * 3.0, 0.8 + random.nextDouble() * 1.5, (random.nextDouble() - 0.5) * 3.0,
-                    0.45, 0.14, new Color(210, 180, 120, 210), true
-                ));
+            if (!esPatata) {
+                double impX = op.x + Math.sin(op.rotacionY) * 1.8;
+                double impZ = op.z + Math.cos(op.rotacionY) * 1.8;
+                int cant = esPlus ? 16 : 10;
+                for (int i = 0; i < cant; i++) {
+                    particulas.add(new Particula(
+                        impX, 1.1, impZ,
+                        (random.nextDouble() - 0.5) * 3.0, 0.8 + random.nextDouble() * 1.5, (random.nextDouble() - 0.5) * 3.0,
+                        0.45, 0.14, new Color(210, 180, 120, 210), true
+                    ));
+                }
             }
         }
 
-        // 3. Aplastamiento Sísmico en área
         if (op.consumirEventoAplastamiento()) {
             sacudidaCamara = Math.max(sacudidaCamara, 0.85);
             ondas.add(new OndaChoque(op.x, op.z, OgroPesado.RADIO_APLASTAMIENTO, 0.55, new Color(240, 145, 50)));
             if (op.isEnfurecido()) {
                 ondas.add(new OndaChoque(op.x, op.z, OgroPesado.RADIO_APLASTAMIENTO + 1.1, 0.70, new Color(235, 65, 45)));
             }
-            for (int i = 0; i < 26; i++) {
+            int cant = esPatata ? 6 : (esPlus ? 38 : 26);
+            for (int i = 0; i < cant; i++) {
                 double ang = random.nextDouble() * Math.PI * 2;
                 double vel = 2.0 + random.nextDouble() * 4.2;
                 particulas.add(new Particula(
@@ -533,8 +857,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             }
         }
 
-        // 4. Estela de polvo durante la embestida
-        if (op.getEstado() == OgroPesado.EstadoMiniboss.EMBESTIDA) {
+        if (!esPatata && op.getEstado() == OgroPesado.EstadoMiniboss.EMBESTIDA) {
             particulas.add(new Particula(
                 op.x + (random.nextDouble() - 0.5) * 0.8, 0.15, op.z + (random.nextDouble() - 0.5) * 0.8,
                 (random.nextDouble() - 0.5) * 1.5, 0.6 + random.nextDouble(), (random.nextDouble() - 0.5) * 1.5,
@@ -542,8 +865,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             ));
         }
 
-        // 5. Partículas ígneas cuando está enfurecido
-        if (op.isEnfurecido() && random.nextDouble() < 0.45) {
+        if (!esPatata && op.isEnfurecido() && random.nextDouble() < (esPlus ? 0.75 : 0.45)) {
             double ang = random.nextDouble() * Math.PI * 2;
             particulas.add(new Particula(
                 op.x + Math.cos(ang) * 0.65, 0.4 + random.nextDouble() * 1.8, op.z + Math.sin(ang) * 0.65,
@@ -552,15 +874,13 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             ));
         }
 
-        // 6. Empujón al Caballero si fue alcanzado por embestida o aplastamiento
         double[] empuje = op.consumirEmpujeJugador();
-        if (empuje != null && caballero.estaVivo()) {
-            caballero.x += empuje[0];
-            caballero.z += empuje[1];
-            coliseo.resolverColisiones(caballero);
+        if (empuje != null && jugador.estaVivo()) {
+            jugador.x += empuje[0];
+            jugador.z += empuje[1];
+            coliseo.resolverColisiones(jugador);
         }
 
-        // 7. Detección de choque contra muro del coliseo durante embestida
         double distCentroAntes = Math.hypot(op.x, op.z);
         coliseo.resolverColisiones(op);
         double distCentroDespues = Math.hypot(op.x, op.z);
@@ -571,20 +891,23 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         if (op.consumirEventoChoqueMuro()) {
             sacudidaCamara = Math.max(sacudidaCamara, 0.70);
             ondas.add(new OndaChoque(op.x, op.z, 3.2, 0.45, new Color(215, 190, 145)));
-            for (int i = 0; i < 18; i++) {
-                particulas.add(new Particula(
-                    op.x, 0.5 + random.nextDouble() * 1.5, op.z,
-                    (random.nextDouble() - 0.5) * 3.5, 1.0 + random.nextDouble() * 2.2, (random.nextDouble() - 0.5) * 3.5,
-                    0.6, 0.18, new Color(185, 170, 145, 225), true
-                ));
+            if (!esPatata) {
+                int cant = esPlus ? 26 : 18;
+                for (int i = 0; i < cant; i++) {
+                    particulas.add(new Particula(
+                        op.x, 0.5 + random.nextDouble() * 1.5, op.z,
+                        (random.nextDouble() - 0.5) * 3.5, 1.0 + random.nextDouble() * 2.2, (random.nextDouble() - 0.5) * 3.5,
+                        0.6, 0.18, new Color(185, 170, 145, 225), true
+                    ));
+                }
             }
         }
     }
 
     private void actualizarCamaraOrbital() {
-        double targetX = caballero.x;
-        double targetY = caballero.y + 1.35;
-        double targetZ = caballero.z;
+        double targetX = jugador.x;
+        double targetY = jugador.y + 1.35;
+        double targetZ = jugador.z;
 
         double horizDist = distanciaCamara * Math.cos(camPitch);
         camX = targetX - Math.sin(camYaw) * horizDist;
@@ -607,124 +930,14 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         camUx = Math.sin(camYaw) * Math.sin(camPitch);
         camUy = Math.cos(camPitch);
         camUz = Math.cos(camYaw) * Math.sin(camPitch);
-    }
 
-    private void generarEfectosCaballero(double dt) {
-        if (caballero.consumirEventoActivacionDivina()) {
-            sacudidaCamara = 0.9;
-            ondas.add(new OndaChoque(caballero.x, caballero.z, 5.5, 0.65, new Color(255, 225, 80)));
-            for (int i = 0; i < 36; i++) {
-                double ang = (2 * Math.PI / 36) * i;
-                double vel = 1.2 + random.nextDouble() * 3.5;
-                Color col = (i % 2 == 0) ? new Color(255, 225, 85, 245) : new Color(255, 252, 215, 245);
-                particulas.add(new Particula(
-                    caballero.x + Math.cos(ang) * 0.4,
-                    0.3 + random.nextDouble() * 1.4,
-                    caballero.z + Math.sin(ang) * 0.4,
-                    Math.cos(ang) * vel, 2.2 + random.nextDouble() * 2.5, Math.sin(ang) * vel,
-                    0.85, 0.16, col, false
-                ));
-            }
-        }
-
-        if (caballero.consumirEventoPulsoDanioDivino()) {
-            ondas.add(new OndaChoque(caballero.x, caballero.z, 2.8, 0.45, new Color(255, 215, 70)));
-            for (Entidad e : enemigos) {
-                if (e instanceof Personaje && ((Personaje) e).estaVivo()) {
-                    ((Personaje) e).recibirDanio(1);
-                    particulas.add(new Particula(
-                        e.x, 1.15, e.z,
-                        (random.nextDouble() - 0.5) * 1.4, 1.4 + random.nextDouble(), (random.nextDouble() - 0.5) * 1.4,
-                        0.42, 0.12, new Color(255, 225, 85, 240), false
-                    ));
-                }
-            }
-        }
-
-        if (caballero.isInmunidadDivinaActiva()) {
-            for (int i = 0; i < 2; i++) {
-                double ang = random.nextDouble() * Math.PI * 2;
-                double rad = 0.35 + random.nextDouble() * 0.55;
-                Color colLuz = (i == 0) ? new Color(255, 220, 75, 225) : new Color(255, 250, 210, 220);
-                particulas.add(new Particula(
-                    caballero.x + Math.cos(ang) * rad,
-                    0.1 + random.nextDouble() * 0.5,
-                    caballero.z + Math.sin(ang) * rad,
-                    -Math.sin(ang) * 0.45,
-                    1.6 + random.nextDouble() * 1.2,
-                    Math.cos(ang) * 0.45,
-                    0.75, 0.10, colLuz, false
-                ));
-            }
-        }
-
-        if (caballero.isEstaMoviendose()) {
-            temporizadorPolvoPasos += dt;
-            if (temporizadorPolvoPasos >= 0.14) {
-                temporizadorPolvoPasos = 0;
-                for (int i = 0; i < 2; i++) {
-                    particulas.add(new Particula(
-                        caballero.x + (random.nextDouble() - 0.5) * 0.4,
-                        0.08,
-                        caballero.z + (random.nextDouble() - 0.5) * 0.4,
-                        (random.nextDouble() - 0.5) * 0.8,
-                        0.4 + random.nextDouble() * 0.6,
-                        (random.nextDouble() - 0.5) * 0.8,
-                        0.45, 0.14, new Color(210, 178, 125, 180), true
-                    ));
-                }
-            }
-        }
-
-        double carga = caballero.getProgresoCarga();
-        if (caballero.isCargandoAtaque() && carga > 0.15) {
-            double ang = random.nextDouble() * Math.PI * 2;
-            double radio = 0.7 + random.nextDouble() * 0.5;
-            Color colChispa = (carga >= 1.0) ? new Color(80, 240, 255, 220) : new Color(255, 215, 70, 210);
-            particulas.add(new Particula(
-                caballero.x + Math.cos(ang) * radio,
-                0.2 + random.nextDouble() * 0.5,
-                caballero.z + Math.sin(ang) * radio,
-                -Math.cos(ang) * 0.6,
-                1.6 + random.nextDouble() * 1.2,
-                -Math.sin(ang) * 0.6,
-                0.5, 0.11, colChispa, false
-            ));
-        }
-
-        if (caballero.consumirEventoGolpePesado()) {
-            sacudidaCamara = 0.75;
-            double impX = caballero.x + Math.sin(caballero.rotacionY) * 1.8;
-            double impZ = caballero.z + Math.cos(caballero.rotacionY) * 1.8;
-            Color colOnda = caballero.isInmunidadDivinaActiva() ? new Color(255, 225, 80) : new Color(90, 235, 255);
-            ondas.add(new OndaChoque(impX, impZ, 4.2, 0.45, colOnda));
-
-            for (int i = 0; i < 24; i++) {
-                double ang = random.nextDouble() * Math.PI * 2;
-                double vel = 2.0 + random.nextDouble() * 4.5;
-                Color col = (i % 2 == 0) ? new Color(255, 220, 90) : new Color(100, 235, 255);
-                particulas.add(new Particula(
-                    impX, 0.25, impZ,
-                    Math.cos(ang) * vel, 1.5 + random.nextDouble() * 3.0, Math.sin(ang) * vel,
-                    0.65, 0.16, col, true
-                ));
-            }
-        }
-
-        if (caballero.consumirEventoCorteNormal()) {
-            double impX = caballero.x + Math.sin(caballero.rotacionY) * 1.3;
-            double impZ = caballero.z + Math.cos(caballero.rotacionY) * 1.3;
-            Color colCorte = caballero.isInmunidadDivinaActiva()
-                    ? new Color(255, 235, 110, 235)
-                    : new Color(245, 250, 255, 220);
-            for (int i = 0; i < 6; i++) {
-                particulas.add(new Particula(
-                    impX, 1.15, impZ,
-                    (random.nextDouble() - 0.5) * 2.5, 0.5 + random.nextDouble() * 1.5, (random.nextDouble() - 0.5) * 2.5,
-                    0.3, 0.09, colCorte, true
-                ));
-            }
-        }
+        snapshotCamara = new EstadoCamaraSnapshot(
+            camX, camY, camZ,
+            camFx, camFy, camFz,
+            camRx, camRy, camRz,
+            camUx, camUy, camUz,
+            tiempoGlobal
+        );
     }
 
     private void actualizarParticulasYOndas(double dt) {
@@ -749,14 +962,20 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             }
         }
 
-        if (particulas.size() < 25) {
-            double ang = random.nextDouble() * Math.PI * 2;
-            double dist = random.nextDouble() * 20.0;
-            particulas.add(new Particula(
-                Math.cos(ang) * dist, 0.6 + random.nextDouble() * 4.0, Math.sin(ang) * dist,
-                (random.nextDouble() - 0.5) * 0.25, 0.08, (random.nextDouble() - 0.5) * 0.25,
-                6.0, 0.06, new Color(255, 242, 205, 130), false
-            ));
+        if (calidadGrafica != CalidadGrafica.PATATA) {
+            int minimoMotas = (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 65 : 25;
+            if (particulas.size() < minimoMotas) {
+                double ang = random.nextDouble() * Math.PI * 2;
+                double dist = random.nextDouble() * 20.0;
+                particulas.add(new Particula(
+                    Math.cos(ang) * dist, 0.6 + random.nextDouble() * 4.0, Math.sin(ang) * dist,
+                    (random.nextDouble() - 0.5) * 0.25, 0.08, (random.nextDouble() - 0.5) * 0.25,
+                    6.0,
+                    (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 0.075 : 0.06,
+                    new Color(255, 242, 205, (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 170 : 130),
+                    false
+                ));
+            }
         }
 
         Iterator<OndaChoque> itO = ondas.iterator();
@@ -774,17 +993,41 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     @Override
     protected void paintComponent(Graphics g) {
+
         super.paintComponent(g);
         Graphics2D g2 = (Graphics2D) g;
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+        if (calidadGrafica == CalidadGrafica.PATATA) {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_SPEED);
+        } else if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        } else {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        }
 
         dibujarCieloYSol(g2);
 
         List<Poligono3D> listaRender = new ArrayList<>();
 
-        construirColiseo3D(listaRender);
+        if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            List<Poligono3D> precalculado = mallaColiseoPlusUltra.get();
+            if (precalculado != null) {
+                listaRender.addAll(precalculado);
+            } else {
+                EstadoCamaraSnapshot snap = (snapshotCamara != null)
+                        ? snapshotCamara
+                        : new EstadoCamaraSnapshot(camX, camY, camZ, camFx, camFy, camFz, camRx, camRy, camRz, camUx, camUy, camUz, tiempoGlobal);
+                construirColiseoPlusUltraConSnapshot(listaRender, snap);
+            }
+        } else {
+            construirColiseo3D(listaRender);
+        }
+
         construirOndas3D(listaRender);
-        construirCaballero3D(listaRender);
+        motorCaballero.construirModelo3D(listaRender);
 
         for (Entidad e : enemigos) {
             if (e instanceof Duende) {
@@ -796,25 +1039,47 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             }
         }
 
-        if (!caballero.isTieneEspada()) {
-            construirEspadaClavada3D(listaRender);
-        }
-
         construirParticulas3D(listaRender);
 
         listaRender.sort(Comparator.comparingDouble((Poligono3D p) -> p.profundidadMedia).reversed());
 
+        boolean dibujarBordes = (calidadGrafica != CalidadGrafica.PATATA);
+        boolean aplicarTexturas = (calidadGrafica == CalidadGrafica.PLUS_ULTRA);
+
         for (Poligono3D p : listaRender) {
             g2.setColor(p.color);
             g2.fillPolygon(p.poly);
-            if (p.colorBorde != null) {
+
+            if (aplicarTexturas && p.textura != null) {
+                g2.setPaint(p.textura);
+                g2.fillPolygon(p.poly);
+            }
+
+            if (dibujarBordes && p.colorBorde != null) {
                 g2.setColor(p.colorBorde);
                 g2.drawPolygon(p.poly);
             }
         }
 
+        if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            dibujarAtmosferaPlusUltra(g2);
+        }
+
         dibujarBarrasEnemigos(g2);
+
         dibujarHUD(g2);
+    }
+
+    private void dibujarAtmosferaPlusUltra(Graphics2D g2) {
+        Paint anterior = g2.getPaint();
+        GradientPaint bordeSup = new GradientPaint(0, 0, new Color(15, 10, 8, 65), 0, 90, new Color(15, 10, 8, 0));
+        g2.setPaint(bordeSup);
+        g2.fillRect(0, 0, ANCHO, 90);
+
+        GradientPaint bordeInf = new GradientPaint(0, ALTO - 110, new Color(15, 10, 8, 0), 0, ALTO, new Color(15, 10, 8, 85));
+        g2.setPaint(bordeInf);
+        g2.fillRect(0, ALTO - 110, ANCHO, 110);
+        g2.setPaint(anterior);
     }
 
     private void dibujarBarrasEnemigos(Graphics2D g2) {
@@ -857,6 +1122,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     }
 
     private void construirDuende3D(List<Poligono3D> lista, Duende d) {
+        boolean esPatata = (calidadGrafica == CalidadGrafica.PATATA);
         double x = d.x;
         double y = d.y;
         double z = d.z;
@@ -882,19 +1148,22 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         double angPiernaDer = -Math.sin(ciclo) * 0.85 * vel;
 
         construirParteArticulada(lista, x, yBase, z, rot, -0.12, 0.42, 0, angPiernaIzq, 0, 0, 0, -0.16, 0, 0.14, 0.30, 0.15, pantalon);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.12, 0.42, 0, angPiernaIzq, 0, 0, 0, -0.35, 0.04, 0.15, 0.10, 0.22, pielOscura);
-
         construirParteArticulada(lista, x, yBase, z, rot, 0.12, 0.42, 0, angPiernaDer, 0, 0, 0, -0.16, 0, 0.14, 0.30, 0.15, pantalon);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.12, 0.42, 0, angPiernaDer, 0, 0, 0, -0.35, 0.04, 0.15, 0.10, 0.22, pielOscura);
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, -0.12, 0.42, 0, angPiernaIzq, 0, 0, 0, -0.35, 0.04, 0.15, 0.10, 0.22, pielOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.12, 0.42, 0, angPiernaDer, 0, 0, 0, -0.35, 0.04, 0.15, 0.10, 0.22, pielOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 0.48, 0, 0, 0, 0, 0, 0, 0, 0.44, 0.18, 0.30, pantalon);
+        }
 
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 0.48, 0, 0, 0, 0, 0, 0, 0, 0.44, 0.18, 0.30, pantalon);
         construirParteArticulada(lista, x, yBase, z, rot, 0, 0.75, 0.03, 0.18, 0, 0, 0, 0, 0, 0.42, 0.42, 0.28, piel);
-
         construirParteArticulada(lista, x, yBase, z, rot, 0, 1.10, 0.08, 0.05, 0, 0, 0, 0, 0, 0.36, 0.34, 0.34, piel);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.24, 1.12, 0.06, 0, 0.35, -0.2, 0, 0, 0, 0.22, 0.08, 0.06, pielOscura);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.24, 1.12, 0.06, 0, -0.35, 0.2, 0, 0, 0, 0.22, 0.08, 0.06, pielOscura);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.09, 1.13, 0.26, 0, 0, 0, 0, 0, 0, 0.07, 0.05, 0.03, new Color(245, 220, 60));
-        construirParteArticulada(lista, x, yBase, z, rot, 0.09, 1.13, 0.26, 0, 0, 0, 0, 0, 0, 0.07, 0.05, 0.03, new Color(245, 220, 60));
+
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, -0.24, 1.12, 0.06, 0, 0.35, -0.2, 0, 0, 0, 0.22, 0.08, 0.06, pielOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.24, 1.12, 0.06, 0, -0.35, 0.2, 0, 0, 0, 0.22, 0.08, 0.06, pielOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.09, 1.13, 0.26, 0, 0, 0, 0, 0, 0, 0.07, 0.05, 0.03, new Color(245, 220, 60));
+            construirParteArticulada(lista, x, yBase, z, rot, 0.09, 1.13, 0.26, 0, 0, 0, 0, 0, 0, 0.07, 0.05, 0.03, new Color(245, 220, 60));
+        }
 
         double pitchIzq = angPiernaDer * 0.7 - 0.25;
         construirParteArticulada(lista, x, yBase, z, rot, -0.28, 0.88, 0.03, pitchIzq, 0, 0, 0, -0.18, 0, 0.12, 0.36, 0.12, pielOscura);
@@ -905,11 +1174,14 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             pitchDer = -0.35 - estocada * 1.45;
         }
         construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.88, 0.03, pitchDer, 0, 0, 0, -0.18, 0, 0.12, 0.36, 0.12, pielOscura);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.88, 0.03, pitchDer, 0, 0, 0, -0.36, 0.05, 0.06, 0.07, 0.14, new Color(75, 48, 28));
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.88, 0.03, pitchDer, 0, 0, 0, -0.36, 0.05, 0.06, 0.07, 0.14, new Color(75, 48, 28));
+        }
         construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.88, 0.03, pitchDer, 0, 0, 0, -0.36, 0.28, 0.06, 0.04, 0.38, dagaColor);
     }
 
     private void construirOgroLigero3D(List<Poligono3D> lista, OgroLigero ogro) {
+        boolean esPatata = (calidadGrafica == CalidadGrafica.PATATA);
         double x = ogro.x;
         double y = ogro.y;
         double z = ogro.z;
@@ -938,28 +1210,33 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         double angPiernaDer = -Math.sin(ciclo) * 0.65 * vel;
 
         construirParteArticulada(lista, x, yBase, z, rot, -0.20, 0.74, 0, angPiernaIzq, 0, 0, 0, -0.26, 0, 0.25, 0.52, 0.26, pielRoja);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.20, 0.74, 0, angPiernaIzq, 0, 0, 0, -0.58, 0.03, 0.26, 0.22, 0.34, pielRojaOscura);
-
         construirParteArticulada(lista, x, yBase, z, rot, 0.20, 0.74, 0, angPiernaDer, 0, 0, 0, -0.26, 0, 0.25, 0.52, 0.26, pielRoja);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.20, 0.74, 0, angPiernaDer, 0, 0, 0, -0.58, 0.03, 0.26, 0.22, 0.34, pielRojaOscura);
+
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, -0.20, 0.74, 0, angPiernaIzq, 0, 0, 0, -0.58, 0.03, 0.26, 0.22, 0.34, pielRojaOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.20, 0.74, 0, angPiernaDer, 0, 0, 0, -0.58, 0.03, 0.26, 0.22, 0.34, pielRojaOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 0.66, 0.21, 0, 0, 0, 0, 0, 0, 0.34, 0.26, 0.08, taparrabos.darker());
+        }
 
         construirParteArticulada(lista, x, yBase, z, rot, 0, 0.80, 0, 0, 0, 0, 0, 0, 0, 0.72, 0.22, 0.46, taparrabos);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 0.66, 0.21, 0, 0, 0, 0, 0, 0, 0.34, 0.26, 0.08, taparrabos.darker());
-
         construirParteArticulada(lista, x, yBase, z, rot, 0, 1.24, 0.02, 0.08, 0, 0, 0, 0, 0, 0.78, 0.74, 0.48, pielRoja);
 
         construirParteArticulada(lista, x, yBase, z, rot, -0.49, 1.52, 0, 0, 0.22, 0, 0, 0, 0, 0.32, 0.24, 0.42, armaduraLigera);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.53, 1.58, 0, 0, 0.22, 0, 0, 0, 0, 0.14, 0.10, 0.24, remache);
-
         construirParteArticulada(lista, x, yBase, z, rot, 0.49, 1.52, 0, 0, -0.22, 0, 0, 0, 0, 0.32, 0.24, 0.42, armaduraLigera);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.53, 1.58, 0, 0, -0.22, 0, 0, 0, 0, 0.14, 0.10, 0.24, remache);
+
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, -0.53, 1.58, 0, 0, 0.22, 0, 0, 0, 0, 0.14, 0.10, 0.24, remache);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.53, 1.58, 0, 0, -0.22, 0, 0, 0, 0, 0.14, 0.10, 0.24, remache);
+        }
 
         construirParteArticulada(lista, x, yBase, z, rot, 0, 1.80, 0.05, 0, 0, 0, 0, 0, 0, 0.44, 0.44, 0.44, pielRoja);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 1.66, 0.12, 0, 0, 0, 0, 0, 0, 0.40, 0.14, 0.36, pielRojaOscura);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.13, 1.74, 0.28, 0, 0, 0, 0, 0, 0, 0.05, 0.11, 0.05, new Color(240, 235, 215));
-        construirParteArticulada(lista, x, yBase, z, rot, 0.13, 1.74, 0.28, 0, 0, 0, 0, 0, 0, 0.05, 0.11, 0.05, new Color(240, 235, 215));
-        construirParteArticulada(lista, x, yBase, z, rot, -0.10, 1.84, 0.27, 0, 0, 0, 0, 0, 0, 0.08, 0.05, 0.04, new Color(255, 210, 50));
-        construirParteArticulada(lista, x, yBase, z, rot, 0.10, 1.84, 0.27, 0, 0, 0, 0, 0, 0, 0.08, 0.05, 0.04, new Color(255, 210, 50));
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 1.66, 0.12, 0, 0, 0, 0, 0, 0, 0.40, 0.14, 0.36, pielRojaOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.13, 1.74, 0.28, 0, 0, 0, 0, 0, 0, 0.05, 0.11, 0.05, new Color(240, 235, 215));
+            construirParteArticulada(lista, x, yBase, z, rot, 0.13, 1.74, 0.28, 0, 0, 0, 0, 0, 0, 0.05, 0.11, 0.05, new Color(240, 235, 215));
+            construirParteArticulada(lista, x, yBase, z, rot, -0.10, 1.84, 0.27, 0, 0, 0, 0, 0, 0, 0.08, 0.05, 0.04, new Color(255, 210, 50));
+            construirParteArticulada(lista, x, yBase, z, rot, 0.10, 1.84, 0.27, 0, 0, 0, 0, 0, 0, 0.08, 0.05, 0.04, new Color(255, 210, 50));
+        }
 
         double pitchIzq = angPiernaDer * 0.6 - 0.35;
         double pitchDer = angPiernaIzq * 0.6 - 0.35;
@@ -975,7 +1252,9 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
 
         construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.27, 0, 0.22, 0.56, 0.22, pielRoja);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.38, 0, 0.26, 0.28, 0.26, armaduraLigera);
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.38, 0, 0.26, 0.28, 0.26, armaduraLigera);
+        }
         construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.54, 0.22, 0.07, 0.07, 0.78, mangoHacha);
         construirParteArticulada(lista, x, yBase, z, rot, -0.50, 1.42, 0, pitchIzq, 0.12, yawIzq, 0, -0.54, 0.50, 0.06, 0.34, 0.26, filoHacha);
 
@@ -984,11 +1263,10 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         construirParteArticulada(lista, x, yBase, z, rot, 0.50, 1.42, 0, pitchDer, -0.12, yawDer, 0, -0.54, 0.50, 0.06, 0.34, 0.26, filoHacha);
     }
 
-    /**
-     * Modelo 3D Low-Poly del Miniboss Ogro Pesado con telegrafiado en el suelo,
-     * poses de embestida, aplastamiento sísmico, aturdimiento y Fase 2 enfurecida.
-     */
     private void construirOgroPesado3D(List<Poligono3D> lista, OgroPesado ogro) {
+        boolean esPatata = (calidadGrafica == CalidadGrafica.PATATA);
+        boolean esPlus = (calidadGrafica == CalidadGrafica.PLUS_ULTRA);
+
         double x = ogro.x;
         double y = ogro.y;
         double z = ogro.z;
@@ -1002,7 +1280,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         OgroPesado.EstadoMiniboss estado = ogro.getEstado();
         double progEstado = ogro.getProgresoEstado();
 
-        // Anillo de advertencia en el suelo durante Aplastamiento Sísmico
         if (estado == OgroPesado.EstadoMiniboss.PREP_APLASTAMIENTO) {
             double rWarn = OgroPesado.RADIO_APLASTAMIENTO * progEstado;
             construirDiscoSuelo(lista, x, z, OgroPesado.RADIO_APLASTAMIENTO, 20, new Color(235, 55, 40, 55));
@@ -1022,9 +1299,11 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         Color filoAcero = new Color(138, 146, 156);
         Color biselFilo = furia ? new Color(255, 145, 85) : new Color(205, 195, 168);
 
-        // Sombra amplia (o aura roja en Fase 2)
         if (furia) {
             construirDiscoSuelo(lista, x, z, 1.35 + Math.sin(tiempoGlobal * 7.0) * 0.12, 14, new Color(235, 65, 40, 95));
+            if (esPlus) {
+                construirDiscoSuelo(lista, x, z, 1.75 + Math.cos(tiempoGlobal * 5.0) * 0.14, 18, new Color(255, 120, 45, 55));
+            }
         }
         construirDiscoSuelo(lista, x, z, 1.05, 12, new Color(0, 0, 0, 95));
 
@@ -1035,53 +1314,54 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         double angPiernaIzq = Math.sin(ciclo) * 0.52 * vel;
         double angPiernaDer = -Math.sin(ciclo) * 0.52 * vel;
 
-        // Piernas musculosas y botas cuadradas marrones
         construirParteArticulada(lista, x, yBase, z, rot, -0.28, 0.92, 0, angPiernaIzq, 0, 0, 0, -0.26, 0, 0.34, 0.52, 0.34, pielOliva);
         construirParteArticulada(lista, x, yBase, z, rot, -0.28, 0.92, 0, angPiernaIzq, 0, 0, 0, -0.66, 0.05, 0.38, 0.36, 0.46, botaMarron);
 
         construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.92, 0, angPiernaDer, 0, 0, 0, -0.26, 0, 0.34, 0.52, 0.34, pielOliva);
         construirParteArticulada(lista, x, yBase, z, rot, 0.28, 0.92, 0, angPiernaDer, 0, 0, 0, -0.66, 0.05, 0.38, 0.36, 0.46, botaMarron);
 
-        // Cinturón ancho marrón con hebilla cuadrada dorada, faldón frontal y placas laterales rojas
         construirParteArticulada(lista, x, yBase, z, rot, 0, 1.00, 0, 0, 0, 0, 0, 0, 0, 0.98, 0.26, 0.64, cueroMarron);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 1.00, 0.34, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.06, oroHebilla);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 0.78, 0.32, 0, 0, 0, 0, 0, 0, 0.32, 0.34, 0.08, placaTerracota);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.52, 0.82, 0.0, 0, 0.12, 0, 0, 0, 0, 0.10, 0.34, 0.42, placaTerracota);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.52, 0.82, 0.0, 0, -0.12, 0, 0, 0, 0, 0.10, 0.34, 0.42, placaTerracota);
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 1.00, 0.34, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.06, oroHebilla);
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 0.78, 0.32, 0, 0, 0, 0, 0, 0, 0.32, 0.34, 0.08, placaTerracota);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.52, 0.82, 0.0, 0, 0.12, 0, 0, 0, 0, 0.10, 0.34, 0.42, placaTerracota);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.52, 0.82, 0.0, 0, -0.12, 0, 0, 0, 0, 0.10, 0.34, 0.42, placaTerracota);
+        }
 
-        // Inclinación del torso según estado (embestida con hombro izquierdo adelantado)
         double pitchTorso = 0.05;
         double yawTorso = 0.0;
         if (estado == OgroPesado.EstadoMiniboss.PREP_EMBESTIDA || estado == OgroPesado.EstadoMiniboss.EMBESTIDA) {
             pitchTorso = 0.38;
-            yawTorso = 0.42; // Adelanta la hombrera izquierda con pinchos
+            yawTorso = 0.42;
         } else if (estado == OgroPesado.EstadoMiniboss.ATURDIDO) {
             pitchTorso = 0.30;
         }
 
-        // Torso masivo cuadrado y correa diagonal de cuero en el pecho
         construirParteArticulada(lista, x, yBase, z, rot, 0, 1.56, 0.02, pitchTorso, 0, yawTorso, 0, 0, 0, 1.06, 0.92, 0.64, pielOliva);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 1.58, 0.34, pitchTorso, -0.55, yawTorso, 0, 0, 0, 1.05, 0.16, 0.06, cueroMarron);
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 1.58, 0.34, pitchTorso, -0.55, yawTorso, 0, 0, 0, 1.05, 0.16, 0.06, cueroMarron);
+        }
 
-        // Hombrera izquierda gigante (terracota con marco de acero y 3 pinchos)
-        construirParteArticulada(lista, x, yBase, z, rot, -0.66, 1.92, 0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.50, 0.34, 0.64, bordeAcero);
         construirParteArticulada(lista, x, yBase, z, rot, -0.68, 1.98, 0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.38, 0.26, 0.50, placaTerracota);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.74, 2.15, 0.0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.10, 0.16, 0.10, pinchoHueso);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.70, 2.12, 0.17, pitchTorso + 0.2, 0.25, yawTorso, 0, 0, 0, 0.09, 0.14, 0.09, pinchoHueso);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.70, 2.12, -0.17, pitchTorso - 0.2, 0.25, yawTorso, 0, 0, 0, 0.09, 0.14, 0.09, pinchoHueso);
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, -0.66, 1.92, 0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.50, 0.34, 0.64, bordeAcero);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.74, 2.15, 0.0, pitchTorso, 0.25, yawTorso, 0, 0, 0, 0.10, 0.16, 0.10, pinchoHueso);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.70, 2.12, 0.17, pitchTorso + 0.2, 0.25, yawTorso, 0, 0, 0, 0.09, 0.14, 0.09, pinchoHueso);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.70, 2.12, -0.17, pitchTorso - 0.2, 0.25, yawTorso, 0, 0, 0, 0.09, 0.14, 0.09, pinchoHueso);
+        }
 
-        // Cabeza cúbica baja, marca roja frontal, ceño, ojos (brillantes en furia) y colmillos
         Color colorOjos = furia ? new Color(255, 95, 35) : new Color(40, 38, 28);
         construirParteArticulada(lista, x, yBase, z, rot, 0, 2.22, 0.08, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.56, 0.54, 0.56, pielOliva);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 2.38, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.10, 0.20, 0.03, placaTerracota);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 2.28, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.44, 0.07, 0.05, pielOlivaOscura);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.13, 2.22, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.08, 0.05, 0.03, colorOjos);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.13, 2.22, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.08, 0.05, 0.03, colorOjos);
-        construirParteArticulada(lista, x, yBase, z, rot, 0, 2.04, 0.14, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.50, 0.16, 0.48, pielOlivaOscura);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.16, 2.14, 0.38, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.06, 0.13, 0.06, new Color(242, 236, 215));
-        construirParteArticulada(lista, x, yBase, z, rot, 0.16, 2.14, 0.38, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.06, 0.13, 0.06, new Color(242, 236, 215));
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 2.38, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.10, 0.20, 0.03, placaTerracota);
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 2.28, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.44, 0.07, 0.05, pielOlivaOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.13, 2.22, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.08, 0.05, 0.03, colorOjos);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.13, 2.22, 0.37, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.08, 0.05, 0.03, colorOjos);
+            construirParteArticulada(lista, x, yBase, z, rot, 0, 2.04, 0.14, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.50, 0.16, 0.48, pielOlivaOscura);
+            construirParteArticulada(lista, x, yBase, z, rot, -0.16, 2.14, 0.38, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.06, 0.13, 0.06, new Color(242, 236, 215));
+            construirParteArticulada(lista, x, yBase, z, rot, 0.16, 2.14, 0.38, pitchTorso * 0.5, 0, 0, 0, 0, 0, 0.06, 0.13, 0.06, new Color(242, 236, 215));
+        }
 
-        // Poses de brazos y hacha gigante según el estado de miniboss
         double pitchIzq = angPiernaDer * 0.45 - 0.15;
         double pitchDer = angPiernaIzq * 0.45 - 0.45;
         double yawDer = 0.0;
@@ -1108,26 +1388,96 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             pitchDer = 0.35;
         }
 
-        // Brazo izquierdo con brazalete metálico rectangular
         construirParteArticulada(lista, x, yBase, z, rot, -0.68, 1.76, 0, pitchIzq, 0.10, 0, 0, -0.34, 0, 0.32, 0.72, 0.32, pielOliva);
-        construirParteArticulada(lista, x, yBase, z, rot, -0.68, 1.76, 0, pitchIzq, 0.10, 0, -0.04, -0.46, 0, 0.36, 0.34, 0.36, bordeAcero);
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, -0.68, 1.76, 0, pitchIzq, 0.10, 0, -0.04, -0.46, 0, 0.36, 0.34, 0.36, bordeAcero);
+        }
 
-        // Brazo derecho con muñequera de cuero marrón y Hacha de Batalla de Doble Filo
         construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.34, 0, 0.32, 0.72, 0.32, pielOliva);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.48, 0, 0.35, 0.26, 0.35, cueroMarron);
-
-        // Mango largo de madera con pomo metálico inferior
         construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, 0.28, 0.10, 0.10, 1.35, cueroMarron);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, -0.42, 0.14, 0.14, 0.12, bordeAcero);
-
-        // Cabeza central dorada del hacha + doble hoja simétrica con bisel claro
-        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, 0.82, 0.18, 0.22, 0.26, oroHebilla);
         construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, 0.82, 0.08, 0.72, 0.36, filoAcero);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.30, 0.82, 0.07, 0.14, 0.44, biselFilo);
-        construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -1.06, 0.82, 0.07, 0.14, 0.44, biselFilo);
+
+        if (!esPatata) {
+            construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.48, 0, 0.35, 0.26, 0.35, cueroMarron);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, -0.42, 0.14, 0.14, 0.12, bordeAcero);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.68, 0.82, 0.18, 0.22, 0.26, oroHebilla);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -0.30, 0.82, 0.07, 0.14, 0.44, biselFilo);
+            construirParteArticulada(lista, x, yBase, z, rot, 0.68, 1.76, 0, pitchDer, rollDer, yawDer, 0, -1.06, 0.82, 0.07, 0.14, 0.44, biselFilo);
+        }
     }
 
     private void dibujarCieloYSol(Graphics2D g2) {
+        if (calidadGrafica == CalidadGrafica.PATATA) {
+            g2.setColor(new Color(135, 182, 222));
+            g2.fillRect(0, 0, ANCHO, ALTO);
+
+            double[] solPos = proyectarPunto(camX + 80, camY + 55, camZ + 120);
+            if (solPos != null) {
+                g2.setColor(new Color(255, 245, 195));
+                g2.fillOval((int) solPos[0] - 24, (int) solPos[1] - 24, 48, 48);
+            }
+            return;
+        }
+
+        if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            GradientPaint cielo = new GradientPaint(
+                0, 0, new Color(42, 108, 198),
+                0, ALTO * 0.68f, new Color(250, 212, 150)
+            );
+            g2.setPaint(cielo);
+            g2.fillRect(0, 0, ANCHO, ALTO);
+
+            GradientPaint horizonte = new GradientPaint(
+                0, ALTO * 0.42f, new Color(255, 220, 160, 0),
+                0, ALTO * 0.72f, new Color(255, 200, 125, 105)
+            );
+            g2.setPaint(horizonte);
+            g2.fillRect(0, (int) (ALTO * 0.42), ANCHO, (int) (ALTO * 0.30));
+
+            double[] solPos = proyectarPunto(camX + 80, camY + 55, camZ + 120);
+            if (solPos != null) {
+                int sx = (int) solPos[0];
+                int sy = (int) solPos[1];
+
+                g2.setColor(new Color(255, 238, 175, 22));
+                for (int r = 0; r < 6; r++) {
+                    double angRayo = r * (Math.PI / 6.0) + Math.sin(tiempoGlobal * 0.3) * 0.05;
+                    int dx = (int) (Math.cos(angRayo) * 320);
+                    int dy = (int) (Math.sin(angRayo) * 320);
+                    Polygon rayo = new Polygon();
+                    rayo.addPoint(sx - 12, sy - 12);
+                    rayo.addPoint(sx + 12, sy + 12);
+                    rayo.addPoint(sx + dx + 55, sy + dy + 55);
+                    rayo.addPoint(sx + dx - 55, sy + dy - 55);
+                    g2.fillPolygon(rayo);
+                }
+
+                g2.setColor(new Color(255, 225, 145, 42));
+                g2.fillOval(sx - 135, sy - 135, 270, 270);
+                g2.setColor(new Color(255, 240, 170, 90));
+                g2.fillOval(sx - 75, sy - 75, 150, 150);
+                g2.setColor(new Color(255, 252, 225, 240));
+                g2.fillOval(sx - 30, sy - 30, 60, 60);
+            }
+
+            double[] alturasNubes = {36.0, 42.0, 38.0, 44.0, 35.0, 40.0};
+            for (int n = 0; n < 6; n++) {
+                double angNube = n * (Math.PI / 3.0) + tiempoGlobal * 0.018;
+                double nx = camX + Math.cos(angNube) * 95.0;
+                double nz = camZ + Math.sin(angNube) * 95.0;
+                double[] pNube = proyectarPunto(nx, camY + alturasNubes[n], nz);
+                if (pNube != null) {
+                    int cx = (int) pNube[0];
+                    int cy = (int) pNube[1];
+                    g2.setColor(new Color(245, 238, 228, 85));
+                    g2.fillRoundRect(cx - 85, cy - 12, 170, 24, 18, 18);
+                    g2.setColor(new Color(255, 250, 242, 115));
+                    g2.fillRoundRect(cx - 55, cy - 22, 110, 24, 18, 18);
+                }
+            }
+            return;
+        }
+
         GradientPaint cielo = new GradientPaint(
             0, 0, new Color(75, 145, 215),
             0, ALTO * 0.65f, new Color(245, 222, 175)
@@ -1146,10 +1496,403 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
     }
 
+    private void construirColiseoPlusUltraConSnapshot(List<Poligono3D> lista, EstadoCamaraSnapshot snap) {
+        int seg = coliseo.segmentosMuro;
+        double r = coliseo.radioArena;
+        double h = coliseo.alturaMuro;
+        double tGlobal = snap.tiempo;
+
+        double[] radios = {0.0, 3.2, 5.5, 11.5, 17.5, r};
+        for (int anillo = 0; anillo < radios.length - 1; anillo++) {
+            double rIn = radios[anillo];
+            double rOut = radios[anillo + 1];
+
+            for (int i = 0; i < seg; i++) {
+                double a1 = (2 * Math.PI / seg) * i;
+                double a2 = (2 * Math.PI / seg) * (i + 1);
+
+                double ix1 = Math.cos(a1) * rIn, iz1 = Math.sin(a1) * rIn;
+                double ix2 = Math.cos(a2) * rIn, iz2 = Math.sin(a2) * rIn;
+                double ox1 = Math.cos(a1) * rOut, oz1 = Math.sin(a1) * rOut;
+                double ox2 = Math.cos(a2) * rOut, oz2 = Math.sin(a2) * rOut;
+
+                Color colorArena;
+                Paint texActual = texturaArena;
+                if (anillo == 0) {
+                    colorArena = (i % 2 == 0) ? new Color(158, 44, 42) : new Color(228, 216, 192);
+                    texActual = texturaPiedraMuro;
+                } else if (anillo == 1) {
+                    colorArena = (i % 3 == 0) ? new Color(212, 174, 78) : new Color(226, 198, 146);
+                    texActual = texturaPiedraMuro;
+                } else if (anillo == 2) {
+                    colorArena = (i % 2 == 0) ? new Color(224, 192, 134) : new Color(216, 184, 126);
+                } else if (anillo == 3) {
+                    colorArena = (i % 2 == 0) ? new Color(210, 178, 122) : new Color(202, 170, 114);
+                } else {
+                    colorArena = (i % 2 == 0) ? new Color(196, 164, 110) : new Color(188, 156, 102);
+                }
+
+                if (rIn == 0.0) {
+                    agregarPoligonoSnap(lista, snap, new double[][]{
+                        {0, 0, 0}, {ox1, 0, oz1}, {ox2, 0, oz2}
+                    }, colorArena, null, texActual);
+                } else {
+                    agregarPoligonoSnap(lista, snap, new double[][]{
+                        {ix1, 0, iz1}, {ox1, 0, oz1}, {ox2, 0, oz2}, {ix2, 0, iz2}
+                    }, colorArena, null, texActual);
+                }
+            }
+        }
+
+        for (int i = 0; i < seg; i++) {
+            double a1 = (2 * Math.PI / seg) * i;
+            double a2 = (2 * Math.PI / seg) * (i + 1);
+            Color colBordeMedallon = (i % 2 == 0) ? new Color(172, 142, 98) : new Color(156, 126, 84);
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {Math.cos(a1) * 5.30, 0.02, Math.sin(a1) * 5.30},
+                {Math.cos(a1) * 5.75, 0.02, Math.sin(a1) * 5.75},
+                {Math.cos(a2) * 5.75, 0.02, Math.sin(a2) * 5.75},
+                {Math.cos(a2) * 5.30, 0.02, Math.sin(a2) * 5.30}
+            }, colBordeMedallon, new Color(115, 92, 62), texturaPiedraMuro);
+        }
+
+        double[][] posRejillas = {{9.2, 0.0}, {-9.2, 0.0}, {0.0, 9.2}, {0.0, -9.2}};
+        for (double[] rej : posRejillas) {
+            double rx = rej[0], rz = rej[1];
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {rx - 1.15, 0.015, rz - 1.15}, {rx + 1.15, 0.015, rz - 1.15},
+                {rx + 1.15, 0.015, rz + 1.15}, {rx - 1.15, 0.015, rz + 1.15}
+            }, new Color(138, 126, 110), new Color(85, 75, 65), texturaPiedraMuro);
+
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {rx - 0.88, 0.022, rz - 0.88}, {rx + 0.88, 0.022, rz - 0.88},
+                {rx + 0.88, 0.022, rz + 0.88}, {rx - 0.88, 0.022, rz + 0.88}
+            }, new Color(28, 24, 22), new Color(75, 78, 84), null);
+
+            for (int b = -2; b <= 2; b++) {
+                double off = b * 0.32;
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {rx + off - 0.04, 0.03, rz - 0.86}, {rx + off + 0.04, 0.03, rz - 0.86},
+                    {rx + off + 0.04, 0.03, rz + 0.86}, {rx + off - 0.04, 0.03, rz + 0.86}
+                }, new Color(88, 94, 102), null, null);
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {rx - 0.86, 0.03, rz + off - 0.04}, {rx + 0.86, 0.03, rz + off - 0.04},
+                    {rx + 0.86, 0.03, rz + off + 0.04}, {rx - 0.86, 0.03, rz + off + 0.04}
+                }, new Color(78, 84, 92), null, null);
+            }
+        }
+
+        for (int p = 0; p < 28; p++) {
+            double angP = p * 2.39996;
+            double radP = 6.5 + (p % 7) * 2.1;
+            double px = Math.cos(angP) * radP;
+            double pz = Math.sin(angP) * radP;
+            construirDiscoSueloSnap(lista, snap, px, pz, 0.22 + (p % 3) * 0.09, 6, new Color(162, 134, 88, 120));
+        }
+
+        for (int i = 0; i < seg; i++) {
+            double a1 = (2 * Math.PI / seg) * i;
+            double a2 = (2 * Math.PI / seg) * (i + 1);
+            double aMid = (a1 + a2) * 0.5;
+
+            double x1 = Math.cos(a1) * r, z1 = Math.sin(a1) * r;
+            double x2 = Math.cos(a2) * r, z2 = Math.sin(a2) * r;
+
+            double rSombra = r - 1.35;
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {x1, 0.018, z1}, {x2, 0.018, z2},
+                {Math.cos(a2) * rSombra, 0.018, Math.sin(a2) * rSombra},
+                {Math.cos(a1) * rSombra, 0.018, Math.sin(a1) * rSombra}
+            }, new Color(0, 0, 0, 42), null, null);
+
+            Color colorPiedra = (i % 2 == 0) ? new Color(188, 172, 146) : new Color(174, 158, 132);
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {x1, 0, z1}, {x2, 0, z2}, {x2, h, z2}, {x1, h, z1}
+            }, colorPiedra, colorPiedra.darker(), texturaPiedraMuro);
+
+            double rZocalo = r - 0.16;
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {Math.cos(a1) * rZocalo, 0, Math.sin(a1) * rZocalo},
+                {Math.cos(a2) * rZocalo, 0, Math.sin(a2) * rZocalo},
+                {Math.cos(a2) * rZocalo, 0.65, Math.sin(a2) * rZocalo},
+                {Math.cos(a1) * rZocalo, 0.65, Math.sin(a1) * rZocalo}
+            }, new Color(156, 142, 120), new Color(115, 102, 85), texturaPiedraMuro);
+
+            double pxPil = Math.cos(a1) * (r - 0.22);
+            double pzPil = Math.sin(a1) * (r - 0.22);
+            construirCajaSnap(lista, snap, pxPil, h * 0.5, pzPil, 0.52, h, 0.52, a1, new Color(176, 162, 138), texturaPiedraMuro);
+            construirCajaSnap(lista, snap, pxPil, h + 0.12, pzPil, 0.66, 0.34, 0.66, a1, new Color(196, 182, 156), texturaPiedraMuro);
+
+            double am1 = a1 + (a2 - a1) * 0.18;
+            double am2 = a1 + (a2 - a1) * 0.44;
+            double am3 = a1 + (a2 - a1) * 0.56;
+            double am4 = a1 + (a2 - a1) * 0.82;
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {Math.cos(am1) * r, h, Math.sin(am1) * r},
+                {Math.cos(am2) * r, h, Math.sin(am2) * r},
+                {Math.cos(am2) * r, h + 0.72, Math.sin(am2) * r},
+                {Math.cos(am1) * r, h + 0.72, Math.sin(am1) * r}
+            }, colorPiedra.brighter(), colorPiedra.darker(), texturaPiedraMuro);
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {Math.cos(am3) * r, h, Math.sin(am3) * r},
+                {Math.cos(am4) * r, h, Math.sin(am4) * r},
+                {Math.cos(am4) * r, h + 0.72, Math.sin(am4) * r},
+                {Math.cos(am3) * r, h + 0.72, Math.sin(am3) * r}
+            }, colorPiedra.brighter(), colorPiedra.darker(), texturaPiedraMuro);
+
+            if (i % 3 == 0) {
+                double p1 = a1 + (a2 - a1) * 0.22;
+                double p2 = a1 + (a2 - a1) * 0.78;
+                double pIn1 = a1 + (a2 - a1) * 0.28;
+                double pIn2 = a1 + (a2 - a1) * 0.72;
+                double rMarco = r - 0.14;
+                double rFondo = r - 0.08;
+
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {Math.cos(p1) * rMarco, 0, Math.sin(p1) * rMarco},
+                    {Math.cos(p2) * rMarco, 0, Math.sin(p2) * rMarco},
+                    {Math.cos(p2) * rMarco, 3.65, Math.sin(p2) * rMarco},
+                    {Math.cos(p1) * rMarco, 3.65, Math.sin(p1) * rMarco}
+                }, new Color(154, 140, 118), new Color(98, 86, 70), texturaPiedraMuro);
+
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {Math.cos(pIn1) * (rFondo - 0.07), 0, Math.sin(pIn1) * (rFondo - 0.07)},
+                    {Math.cos(pIn2) * (rFondo - 0.07), 0, Math.sin(pIn2) * (rFondo - 0.07)},
+                    {Math.cos(pIn2) * (rFondo - 0.07), 3.32, Math.sin(pIn2) * (rFondo - 0.07)},
+                    {Math.cos(pIn1) * (rFondo - 0.07), 3.32, Math.sin(pIn1) * (rFondo - 0.07)}
+                }, new Color(34, 28, 25), new Color(85, 72, 60), null);
+
+                double pClave1 = aMid - 0.022;
+                double pClave2 = aMid + 0.022;
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {Math.cos(pClave1) * (rMarco - 0.05), 3.28, Math.sin(pClave1) * (rMarco - 0.05)},
+                    {Math.cos(pClave2) * (rMarco - 0.05), 3.28, Math.sin(pClave2) * (rMarco - 0.05)},
+                    {Math.cos(pClave2) * (rMarco - 0.05), 3.74, Math.sin(pClave2) * (rMarco - 0.05)},
+                    {Math.cos(pClave1) * (rMarco - 0.05), 3.74, Math.sin(pClave1) * (rMarco - 0.05)}
+                }, new Color(212, 174, 72), new Color(145, 112, 42), null);
+
+                double rReja = rMarco - 0.03;
+                for (int b = 1; b <= 4; b++) {
+                    double tBar = (double) b / 5.0;
+                    double aBar = pIn1 + (pIn2 - pIn1) * tBar;
+                    agregarPoligonoSnap(lista, snap, new double[][]{
+                        {Math.cos(aBar - 0.005) * rReja, 1.35, Math.sin(aBar - 0.005) * rReja},
+                        {Math.cos(aBar + 0.005) * rReja, 1.35, Math.sin(aBar + 0.005) * rReja},
+                        {Math.cos(aBar + 0.005) * rReja, 3.30, Math.sin(aBar + 0.005) * rReja},
+                        {Math.cos(aBar - 0.005) * rReja, 3.30, Math.sin(aBar - 0.005) * rReja}
+                    }, new Color(68, 72, 78), null, null);
+                }
+                for (double hBar : new double[]{1.65, 2.35, 3.00}) {
+                    agregarPoligonoSnap(lista, snap, new double[][]{
+                        {Math.cos(pIn1) * rReja, hBar, Math.sin(pIn1) * rReja},
+                        {Math.cos(pIn2) * rReja, hBar, Math.sin(pIn2) * rReja},
+                        {Math.cos(pIn2) * rReja, hBar + 0.09, Math.sin(pIn2) * rReja},
+                        {Math.cos(pIn1) * rReja, hBar + 0.09, Math.sin(pIn1) * rReja}
+                    }, new Color(58, 62, 68), null, null);
+                }
+
+                for (double aPeb : new double[]{p1 - 0.02, p2 + 0.02}) {
+                    double bx = Math.cos(aPeb) * (r - 0.65);
+                    double bz = Math.sin(aPeb) * (r - 0.65);
+                    double llama = 0.22 + Math.sin(tGlobal * 11.0 + i) * 0.06;
+                    construirCajaSnap(lista, snap, bx, 0.55, bz, 0.42, 1.10, 0.42, aPeb, new Color(92, 78, 56), null);
+                    construirCajaSnap(lista, snap, bx, 1.18, bz, 0.56, 0.24, 0.56, aPeb, new Color(175, 138, 62), null);
+                    construirCajaSnap(lista, snap, bx, 1.44 + llama * 0.3, bz, 0.34, 0.44 + llama, 0.34, aPeb, new Color(255, 130, 35), null);
+                    construirCajaSnap(lista, snap, bx, 1.40 + llama * 0.2, bz, 0.18, 0.28 + llama * 0.6, 0.18, aPeb, new Color(255, 235, 120), null);
+                }
+            } else {
+                double rEsc = r - 0.18;
+                double ex = Math.cos(aMid) * rEsc;
+                double ez = Math.sin(aMid) * rEsc;
+                construirCajaSnap(lista, snap, ex, 2.35, ez, 0.16, 1.05, 0.85, aMid, new Color(148, 36, 34), texturaMadera);
+                construirCajaSnap(lista, snap, Math.cos(aMid) * (rEsc - 0.09), 2.35, Math.sin(aMid) * (rEsc - 0.09), 0.12, 0.28, 0.28, aMid, new Color(205, 175, 80), null);
+            }
+
+            if (i % 2 == 1) {
+                double rBan = r - 0.22;
+                double b1 = aMid - 0.048;
+                double b2 = aMid + 0.048;
+                double viento = Math.sin(tGlobal * 3.0 + i) * 0.35;
+                double rAbajo = rBan - 0.28 - Math.abs(viento) * 0.32;
+
+                construirCajaSnap(lista, snap, Math.cos(aMid) * rBan, h - 0.25, Math.sin(aMid) * rBan, 0.14, 0.14, 2.35, aMid, new Color(215, 175, 65), null);
+
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {Math.cos(b1) * rBan, h - 0.3, Math.sin(b1) * rBan},
+                    {Math.cos(b2) * rBan, h - 0.3, Math.sin(b2) * rBan},
+                    {Math.cos(b2) * rAbajo, h - 2.95, Math.sin(b2) * rAbajo},
+                    {Math.cos(b1) * rAbajo, h - 2.95, Math.sin(b1) * rAbajo}
+                }, new Color(168, 30, 30), new Color(225, 185, 65), texturaTelaEstandarte);
+
+                double bm1 = aMid - 0.013;
+                double bm2 = aMid + 0.013;
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {Math.cos(bm1) * (rBan - 0.02), h - 0.42, Math.sin(bm1) * (rBan - 0.02)},
+                    {Math.cos(bm2) * (rBan - 0.02), h - 0.42, Math.sin(bm2) * (rBan - 0.02)},
+                    {Math.cos(bm2) * (rAbajo - 0.02), h - 2.82, Math.sin(bm2) * (rAbajo - 0.02)},
+                    {Math.cos(bm1) * (rAbajo - 0.02), h - 2.82, Math.sin(bm1) * (rAbajo - 0.02)}
+                }, new Color(235, 190, 62), null, null);
+
+                double rPunta = rAbajo - 0.08;
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {Math.cos(b1) * rAbajo, h - 2.95, Math.sin(b1) * rAbajo},
+                    {Math.cos(b2) * rAbajo, h - 2.95, Math.sin(b2) * rAbajo},
+                    {Math.cos(aMid) * rPunta, h - 3.55, Math.sin(aMid) * rPunta}
+                }, new Color(152, 24, 24), new Color(225, 185, 65), texturaTelaEstandarte);
+            }
+
+            if (i % 2 == 0) {
+                double rAnt = r - 0.38;
+                double ax = Math.cos(aMid) * rAnt;
+                double az = Math.sin(aMid) * rAnt;
+                double parpadeo = 0.25 + Math.sin(tGlobal * 12.0 + i * 2.1) * 0.08;
+                construirCajaSnap(lista, snap, ax, 3.65, az, 0.26, 0.36, 0.26, aMid, new Color(68, 62, 58), null);
+                construirCajaSnap(lista, snap, ax, 3.98 + parpadeo * 0.3, az, 0.26, 0.44 + parpadeo, 0.26, aMid, new Color(255, 135, 35), null);
+                construirCajaSnap(lista, snap, ax, 3.94 + parpadeo * 0.2, az, 0.14, 0.26 + parpadeo * 0.5, 0.14, aMid, new Color(255, 240, 140), null);
+            }
+
+            double rGrada1 = r + 3.2, hGrada1 = h + 2.4;
+            double rGrada2 = r + 6.5, hGrada2 = h + 5.2;
+            double rGrada3 = r + 9.8, hGrada3 = h + 8.0;
+
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {x1, h, z1}, {x2, h, z2},
+                {Math.cos(a2) * rGrada1, hGrada1, Math.sin(a2) * rGrada1},
+                {Math.cos(a1) * rGrada1, hGrada1, Math.sin(a1) * rGrada1}
+            }, new Color(154, 138, 116), new Color(125, 110, 92), texturaPiedraMuro);
+
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {Math.cos(a1) * rGrada1, hGrada1, Math.sin(a1) * rGrada1},
+                {Math.cos(a2) * rGrada1, hGrada1, Math.sin(a2) * rGrada1},
+                {Math.cos(a2) * rGrada2, hGrada2, Math.sin(a2) * rGrada2},
+                {Math.cos(a1) * rGrada2, hGrada2, Math.sin(a1) * rGrada2}
+            }, new Color(140, 124, 104), new Color(115, 100, 82), texturaPiedraMuro);
+
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                {Math.cos(a1) * rGrada2, hGrada2, Math.sin(a1) * rGrada2},
+                {Math.cos(a2) * rGrada2, hGrada2, Math.sin(a2) * rGrada2},
+                {Math.cos(a2) * rGrada3, hGrada3, Math.sin(a2) * rGrada3},
+                {Math.cos(a1) * rGrada3, hGrada3, Math.sin(a1) * rGrada3}
+            }, new Color(128, 112, 94), new Color(102, 88, 72), texturaPiedraMuro);
+
+            double mx = Math.cos(a1) * (rGrada3 - 0.3);
+            double mz = Math.sin(a1) * (rGrada3 - 0.3);
+            construirCajaSnap(lista, snap, mx, hGrada3 + 1.6, mz, 0.24, 3.2, 0.24, a1, new Color(102, 68, 38), texturaMadera);
+
+            if (i % 2 == 0) {
+                double rToldoIn = rGrada2 + 0.8;
+                double ondaToldo = Math.sin(tGlobal * 2.2 + i) * 0.25;
+                agregarPoligonoSnap(lista, snap, new double[][]{
+                    {Math.cos(a1) * rGrada3, hGrada3 + 2.9, Math.sin(a1) * rGrada3},
+                    {Math.cos(a2) * rGrada3, hGrada3 + 2.9, Math.sin(a2) * rGrada3},
+                    {Math.cos(a2) * rToldoIn, hGrada3 + 2.2 + ondaToldo, Math.sin(a2) * rToldoIn},
+                    {Math.cos(a1) * rToldoIn, hGrada3 + 2.2 + ondaToldo, Math.sin(a1) * rToldoIn}
+                }, new Color(228, 212, 178, 220), new Color(175, 45, 42), texturaTelaEstandarte);
+            }
+
+            if (i == 17 || i == 18) {
+                double rPalco = r + 1.6;
+                double pxP = Math.cos(aMid) * rPalco;
+                double pzP = Math.sin(aMid) * rPalco;
+                construirCajaSnap(lista, snap, pxP, h + 0.9, pzP, 3.2, 1.8, 2.4, aMid, new Color(218, 206, 184), texturaMarmolColumna);
+                construirCajaSnap(lista, snap, pxP, h + 1.9, pzP - 0.9, 3.3, 0.35, 0.25, aMid, new Color(225, 185, 68), null);
+                construirCajaSnap(lista, snap, pxP, h + 2.5, pzP, 1.1, 1.3, 0.9, aMid, new Color(212, 172, 58), null);
+                construirCajaSnap(lista, snap, pxP, h + 4.3, pzP, 3.6, 0.45, 2.8, aMid, new Color(165, 28, 28), texturaTelaEstandarte);
+            } else {
+                double salto1 = Math.abs(Math.sin(tGlobal * 4.5 + i * 1.7)) * 0.35;
+                Color col1 = (i % 3 == 0) ? new Color(180, 65, 55)
+                           : (i % 3 == 1) ? new Color(65, 110, 165)
+                           : new Color(215, 180, 95);
+                construirCajaSnap(lista, snap, Math.cos(aMid) * (r + 1.8), h + 1.5 + salto1, Math.sin(aMid) * (r + 1.8), 0.55, 0.9, 0.55, aMid, col1, null);
+
+                double salto2 = Math.abs(Math.sin(tGlobal * 5.2 + i * 2.3)) * 0.32;
+                Color col2 = (i % 2 == 0) ? new Color(195, 160, 85) : new Color(145, 55, 55);
+                construirCajaSnap(lista, snap, Math.cos(aMid) * (r + 4.8), hGrada1 + 1.4 + salto2, Math.sin(aMid) * (r + 4.8), 0.55, 0.9, 0.55, aMid, col2, null);
+
+                double salto3 = Math.abs(Math.sin(tGlobal * 4.8 + i * 3.1)) * 0.28;
+                Color col3 = (i % 3 == 0) ? new Color(85, 125, 175) : new Color(210, 195, 165);
+                construirCajaSnap(lista, snap, Math.cos(aMid) * (r + 8.0), hGrada2 + 1.4 + salto3, Math.sin(aMid) * (r + 8.0), 0.55, 0.9, 0.55, aMid, col3, null);
+            }
+        }
+
+        for (Coliseo.Columna col : coliseo.columnas) {
+            construirDiscoSueloSnap(lista, snap, col.x + 0.55, col.z + 0.55, col.radio * 1.48, 12, new Color(0, 0, 0, 62));
+            construirCajaSnap(lista, snap, col.x, 0.22, col.z, col.radio * 2.15, 0.44, col.radio * 2.15, 0, new Color(162, 150, 132), texturaPiedraMuro);
+            construirCajaSnap(lista, snap, col.x, 0.62, col.z, col.radio * 1.85, 0.36, col.radio * 1.85, 0, new Color(182, 170, 150), texturaPiedraMuro);
+            construirCajaSnap(lista, snap, col.x, col.altura / 2 + 0.2, col.z, col.radio * 1.45, col.altura - 0.85, col.radio * 1.45, 0, new Color(214, 204, 186), texturaMarmolColumna);
+            construirCajaSnap(lista, snap, col.x, col.altura * 0.52, col.z, col.radio * 1.56, 0.22, col.radio * 1.56, 0, new Color(195, 158, 68), null);
+            construirCajaSnap(lista, snap, col.x, col.altura - 0.22, col.z, col.radio * 1.85, 0.36, col.radio * 1.85, 0, new Color(192, 180, 160), texturaPiedraMuro);
+            construirCajaSnap(lista, snap, col.x, col.altura + 0.08, col.z, col.radio * 2.15, 0.32, col.radio * 2.15, 0, new Color(212, 198, 174), texturaMarmolColumna);
+            construirCajaSnap(lista, snap, col.x, col.altura + 0.34, col.z, col.radio * 1.65, 0.22, col.radio * 1.65, 0, new Color(224, 182, 68), null);
+        }
+    }
+
     private void construirColiseo3D(List<Poligono3D> lista) {
         int seg = coliseo.segmentosMuro;
         double r = coliseo.radioArena;
         double h = coliseo.alturaMuro;
+
+        if (calidadGrafica == CalidadGrafica.PATATA) {
+            for (int i = 0; i < seg; i++) {
+                double a1 = (2 * Math.PI / seg) * i;
+                double a2 = (2 * Math.PI / seg) * (i + 1);
+                Color colorArena = (i % 2 == 0) ? new Color(220, 190, 132) : new Color(212, 182, 124);
+                agregarPoligono(lista, new double[][]{
+                    {0, 0, 0},
+                    {Math.cos(a1) * r, 0, Math.sin(a1) * r},
+                    {Math.cos(a2) * r, 0, Math.sin(a2) * r}
+                }, colorArena, null);
+            }
+
+            for (int i = 0; i < seg; i++) {
+                double a1 = (2 * Math.PI / seg) * i;
+                double a2 = (2 * Math.PI / seg) * (i + 1);
+                double aMid = (a1 + a2) * 0.5;
+
+                double x1 = Math.cos(a1) * r, z1 = Math.sin(a1) * r;
+                double x2 = Math.cos(a2) * r, z2 = Math.sin(a2) * r;
+
+                Color colorPiedra = (i % 2 == 0) ? new Color(186, 170, 144) : new Color(172, 156, 130);
+                agregarPoligono(lista, new double[][]{
+                    {x1, 0, z1}, {x2, 0, z2}, {x2, h, z2}, {x1, h, z1}
+                }, colorPiedra, null);
+
+                if (i % 3 == 0) {
+                    double p1 = a1 + (a2 - a1) * 0.25;
+                    double p2 = a1 + (a2 - a1) * 0.75;
+                    double rArco = r - 0.12;
+                    agregarPoligono(lista, new double[][]{
+                        {Math.cos(p1) * rArco, 0, Math.sin(p1) * rArco},
+                        {Math.cos(p2) * rArco, 0, Math.sin(p2) * rArco},
+                        {Math.cos(p2) * rArco, 3.3, Math.sin(p2) * rArco},
+                        {Math.cos(p1) * rArco, 3.3, Math.sin(p1) * rArco}
+                    }, new Color(48, 40, 35), null);
+                } else if (i % 2 == 1) {
+                    double rBan = r - 0.2;
+                    double b1 = aMid - 0.045;
+                    double b2 = aMid + 0.045;
+                    agregarPoligono(lista, new double[][]{
+                        {Math.cos(b1) * rBan, h - 0.3, Math.sin(b1) * rBan},
+                        {Math.cos(b2) * rBan, h - 0.3, Math.sin(b2) * rBan},
+                        {Math.cos(b2) * (rBan - 0.25), h - 2.9, Math.sin(b2) * (rBan - 0.25)},
+                        {Math.cos(b1) * (rBan - 0.25), h - 2.9, Math.sin(b1) * (rBan - 0.25)}
+                    }, new Color(165, 32, 32), null);
+                }
+
+                double rGrada = r + 4.5;
+                double hGrada = h + 3.2;
+                agregarPoligono(lista, new double[][]{
+                    {x1, h, z1}, {x2, h, z2},
+                    {Math.cos(a2) * rGrada, hGrada, Math.sin(a2) * rGrada},
+                    {Math.cos(a1) * rGrada, hGrada, Math.sin(a1) * rGrada}
+                }, new Color(145, 130, 108), null);
+            }
+
+            for (Coliseo.Columna col : coliseo.columnas) {
+                construirCajaMundo(lista, col.x, col.altura / 2, col.z, col.radio * 1.5, col.altura, col.radio * 1.5, 0, new Color(196, 184, 164));
+            }
+            return;
+        }
 
         double[] radios = {0.0, 5.5, 15.0, r};
         for (int anillo = 0; anillo < radios.length - 1; anillo++) {
@@ -1270,154 +2013,10 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
     }
 
-    private void construirCaballero3D(List<Poligono3D> lista) {
-        double x = caballero.x;
-        double y = caballero.y;
-        double z = caballero.z;
-        double rot = caballero.rotacionY;
-
-        double vel = caballero.getVelocidadVisual();
-        double ciclo = caballero.getCicloCaminata();
-        double idle = caballero.getTiempoIdle();
-        double carga = caballero.getProgresoCarga();
-        boolean bloqueando = caballero.isBloqueando();
-        boolean divino = caballero.isInmunidadDivinaActiva();
-
-        if (divino) {
-            double pulsoAura = 1.25 + Math.sin(tiempoGlobal * 6.0) * 0.14;
-            construirDiscoSuelo(lista, x, z, pulsoAura, 16, new Color(255, 215, 65, 95));
-            construirDiscoSuelo(lista, x, z, 0.85, 14, new Color(255, 250, 195, 140));
-        } else {
-            construirDiscoSuelo(lista, x, z, 0.72, 10, new Color(0, 0, 0, 85));
-        }
-
-        double bobCaminar = Math.abs(Math.sin(ciclo)) * 0.08 * vel;
-        double respiracion = Math.sin(idle * 3.0) * 0.025 * (1.0 - vel);
-        double agachadoBloqueo = bloqueando ? -0.10 : (carga > 0 ? -0.12 * carga : 0.0);
-        double yTorsoBase = y + bobCaminar + respiracion + agachadoBloqueo;
-
-        double angPiernaIzq = Math.sin(ciclo) * 0.65 * vel;
-        double angPiernaDer = -Math.sin(ciclo) * 0.65 * vel;
-
-        Color colorPierna = divino ? new Color(235, 192, 65) : new Color(95, 105, 120);
-        Color colorBota = divino ? new Color(185, 138, 38) : new Color(65, 55, 50);
-        Color colorCoraza = divino ? new Color(255, 218, 82) : new Color(135, 148, 165);
-        Color colorEmblema = divino ? new Color(255, 252, 225) : new Color(220, 185, 65);
-        Color colorHombrera = divino ? new Color(255, 232, 118) : new Color(155, 168, 185);
-        Color colorYelmo = divino ? new Color(255, 236, 130) : new Color(165, 176, 190);
-        Color colorVisor = divino ? new Color(255, 252, 210) : new Color(30, 34, 42);
-        Color colorPenacho = divino ? new Color(255, 250, 215) : new Color(195, 35, 35);
-        Color colorCapaSup = divino ? new Color(255, 244, 185) : new Color(175, 30, 30);
-        Color colorCapaInf = divino ? new Color(245, 210, 95) : new Color(150, 24, 24);
-        Color colorBrazo = divino ? new Color(245, 205, 75) : new Color(115, 128, 145);
-        Color colorEscudo = divino ? new Color(255, 228, 105) : new Color(50, 78, 130);
-        Color colorEscudoCentro = divino ? new Color(255, 255, 235) : new Color(215, 180, 65);
-
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.18, 0.72, 0.0, angPiernaIzq, 0, 0, 0, -0.25, 0, 0.22, 0.50, 0.24, colorPierna);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.18, 0.72, 0.0, angPiernaIzq, 0, 0, 0, -0.58, 0.04, 0.24, 0.22, 0.32, colorBota);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.18, 0.72, 0.0, angPiernaDer, 0, 0, 0, -0.25, 0, 0.22, 0.50, 0.24, colorPierna);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.18, 0.72, 0.0, angPiernaDer, 0, 0, 0, -0.58, 0.04, 0.24, 0.22, 0.32, colorBota);
-
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 0.80, 0, 0, 0, 0, 0, 0, 0, 0.66, 0.16, 0.42, divino ? new Color(195, 148, 42) : new Color(85, 55, 35));
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.22, 0, 0, 0, 0, 0, 0, 0, 0.70, 0.72, 0.44, colorCoraza);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.28, 0.23, 0, 0, 0, 0, 0, 0, 0.24, 0.28, 0.05, colorEmblema);
-
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.45, 1.48, 0, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.36, colorHombrera);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.45, 1.48, 0, 0, 0, 0, 0, 0, 0, 0.28, 0.26, 0.36, colorHombrera);
-
-        double giroCabeza = Math.sin(idle * 1.3) * 0.08 * (1.0 - vel);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.78, 0, 0, 0, giroCabeza, 0, 0, 0, 0.44, 0.46, 0.46, colorYelmo);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.80, 0, 0, 0, giroCabeza, 0, 0, 0.23, 0.34, 0.10, 0.05, colorVisor);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 2.08, 0, 0, 0, giroCabeza, 0, 0, -0.05, 0.12, 0.22, 0.56, colorPenacho);
-
-        if (divino) {
-            double yHalo = yTorsoBase + 2.38 + Math.sin(tiempoGlobal * 5.0) * 0.04;
-            int segHalo = 12;
-            double rHaloIn = 0.26;
-            double rHaloOut = 0.35;
-            for (int i = 0; i < segHalo; i++) {
-                double a1 = tiempoGlobal * 2.0 + (2 * Math.PI / segHalo) * i;
-                double a2 = tiempoGlobal * 2.0 + (2 * Math.PI / segHalo) * (i + 1);
-                agregarPoligono(lista, new double[][]{
-                    {x + Math.cos(a1) * rHaloIn, yHalo, z + Math.sin(a1) * rHaloIn},
-                    {x + Math.cos(a1) * rHaloOut, yHalo, z + Math.sin(a1) * rHaloOut},
-                    {x + Math.cos(a2) * rHaloOut, yHalo, z + Math.sin(a2) * rHaloOut},
-                    {x + Math.cos(a2) * rHaloIn, yHalo, z + Math.sin(a2) * rHaloIn}
-                }, new Color(255, 240, 120, 235), new Color(255, 255, 220));
-            }
-        }
-
-        double ondeoCapa = 0.22 + vel * 0.45 + Math.sin(idle * 4.0 + ciclo) * 0.12;
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.50, -0.23, ondeoCapa, 0, 0, 0, -0.35, -0.04, 0.62, 0.72, 0.08, colorCapaSup);
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0, 1.50, -0.23, ondeoCapa * 1.35, 0, 0, 0, -0.82, -0.06, 0.68, 0.42, 0.07, colorCapaInf);
-
-        double pitchIzq, yawIzq;
-        if (bloqueando) {
-            pitchIzq = -1.25;
-            yawIzq = 0.55;
-        } else {
-            pitchIzq = angPiernaDer * 0.55 - 0.15;
-            yawIzq = 0.0;
-        }
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.46, 1.40, 0, pitchIzq, 0, yawIzq, 0, -0.26, 0, 0.20, 0.52, 0.20, colorBrazo);
-
-        if (bloqueando) {
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.0, 1.25, 0.58, 0, 0, 0, 0, 0, 0, 0.78, 0.92, 0.12, colorEscudo);
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.0, 1.25, 0.64, 0, 0, 0, 0, 0, 0, 0.24, 0.38, 0.05, colorEscudoCentro);
-        } else {
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.48, 1.40, 0, pitchIzq, 0, 0, -0.16, -0.35, 0.12, 0.12, 0.78, 0.56, colorEscudo);
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, -0.48, 1.40, 0, pitchIzq, 0, 0, -0.22, -0.35, 0.12, 0.05, 0.30, 0.22, colorEscudoCentro);
-        }
-
-        double pitchDer = angPiernaIzq * 0.55 - 0.25;
-        double rollDer = 0.0;
-        double yawDer = 0.0;
-        double vibracion = 0.0;
-
-        Caballero.TipoAnimacion anim = caballero.getAnimacionActual();
-        double prog = caballero.getProgresoAnimacion();
-
-        if (caballero.isCargandoAtaque()) {
-            pitchDer = -0.3 - carga * 2.25;
-            rollDer = -0.2 * carga;
-            if (carga >= 1.0) {
-                vibracion = Math.sin(tiempoGlobal * 45.0) * 0.06;
-            }
-        } else if (anim == Caballero.TipoAnimacion.NORMAL) {
-            pitchDer = -1.45;
-            yawDer = 1.15 - prog * 2.4;
-            rollDer = -0.5;
-            Color colEstelaNormal = divino ? new Color(255, 235, 110, 195) : new Color(240, 248, 255, 165);
-            dibujarEstelaCorte3D(lista, x, yTorsoBase + 1.18, z, rot, 1.85, prog, colEstelaNormal);
-        } else if (anim == Caballero.TipoAnimacion.PESADO) {
-            double curva = Math.min(1.0, prog * 1.7);
-            pitchDer = -2.6 + curva * 2.9;
-            yawDer = 0.35 - curva * 0.9;
-            Color colEstelaPesada = divino ? new Color(255, 225, 75, 220) : new Color(90, 235, 255, 190);
-            dibujarEstelaCorte3D(lista, x, yTorsoBase + 1.10, z, rot, 2.7, prog, colEstelaPesada);
-        } else if (anim == Caballero.TipoAnimacion.PUNIO) {
-            double empuje = Math.sin(prog * Math.PI);
-            pitchDer = -0.3 - empuje * 1.3;
-        }
-
-        construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.26, 0, 0.20, 0.52, 0.20, colorBrazo);
-
-        if (caballero.isTieneEspada()) {
-            Color colorHoja = divino ? new Color(255, 250, 165) : new Color(225, 232, 242);
-            if (carga >= 1.0) {
-                colorHoja = divino ? new Color(255, 255, 230) : new Color(120, 245, 255);
-            } else if (carga > 0.2) {
-                colorHoja = new Color(255, 230, 130);
-            }
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.52, 0.08, 0.09, 0.12, 0.26, new Color(90, 55, 30));
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.52, 0.24, 0.34, 0.10, 0.09, colorEmblema);
-            construirParteArticulada(lista, x, yTorsoBase, z, rot, 0.46 + vibracion, 1.40, 0, pitchDer, rollDer, yawDer, 0, -0.52, 0.85, 0.11, 0.06, 1.15, colorHoja);
-        }
-    }
-
-    private void dibujarEstelaCorte3D(List<Poligono3D> lista, double x, double y, double z,
-                                      double rot, double radio, double progreso, Color color) {
-        int segmentos = 6;
+    public void dibujarEstelaCorte3D(List<Poligono3D> lista, double x, double y, double z,
+                                     double rot, double radio, double progreso, Color color) {
+        int segmentos = (calidadGrafica == CalidadGrafica.PATATA) ? 3
+                      : (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 9 : 6;
         double angInicio = rot + 1.1;
         double angFin = rot + 1.1 - Math.min(1.0, progreso * 1.4) * 2.2;
         int alpha = Math.max(0, (int) (color.getAlpha() * (1.0 - progreso)));
@@ -1439,23 +2038,13 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
     }
 
-    private void construirEspadaClavada3D(List<Poligono3D> lista) {
-        double ex = caballero.getEspadaX();
-        double ez = caballero.getEspadaZ();
-        double pulso = 0.75 + Math.sin(tiempoGlobal * 5.0) * 0.2;
-
-        construirDiscoSuelo(lista, ex, ez, pulso, 12, new Color(255, 220, 80, 110));
-
-        construirParteArticulada(lista, ex, 0, ez, tiempoGlobal * 0.6, 0, 0.55, 0, 0.2, 0.15, 0, 0, 0, 0, 0.10, 1.05, 0.06, new Color(225, 235, 245));
-        construirParteArticulada(lista, ex, 0, ez, tiempoGlobal * 0.6, 0, 0.55, 0, 0.2, 0.15, 0, 0, 0.52, 0, 0.36, 0.09, 0.10, new Color(225, 185, 65));
-        construirParteArticulada(lista, ex, 0, ez, tiempoGlobal * 0.6, 0, 0.55, 0, 0.2, 0.15, 0, 0, 0.68, 0, 0.10, 0.24, 0.10, new Color(95, 60, 35));
-    }
-
     private void construirOndas3D(List<Poligono3D> lista) {
+        int segs = (calidadGrafica == CalidadGrafica.PATATA) ? 10
+                 : (calidadGrafica == CalidadGrafica.PLUS_ULTRA) ? 24 : 16;
+
         for (OndaChoque o : ondas) {
             int alpha = Math.max(0, (int) (190 * (o.vida / o.vidaMax)));
             Color col = new Color(o.color.getRed(), o.color.getGreen(), o.color.getBlue(), alpha);
-            int segs = 16;
             double rIn = Math.max(0.1, o.radio - 0.35);
             for (int i = 0; i < segs; i++) {
                 double a1 = (2 * Math.PI / segs) * i;
@@ -1466,6 +2055,18 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                     {o.x + Math.cos(a2) * o.radio, 0.05, o.z + Math.sin(a2) * o.radio},
                     {o.x + Math.cos(a2) * rIn, 0.05, o.z + Math.sin(a2) * rIn}
                 }, col, null);
+
+                if (calidadGrafica == CalidadGrafica.PLUS_ULTRA && o.radio > 1.2) {
+                    double r2Out = o.radio * 0.68;
+                    double r2In = Math.max(0.08, r2Out - 0.22);
+                    Color colSec = new Color(o.color.getRed(), o.color.getGreen(), o.color.getBlue(), alpha / 2);
+                    agregarPoligono(lista, new double[][]{
+                        {o.x + Math.cos(a1) * r2In, 0.06, o.z + Math.sin(a1) * r2In},
+                        {o.x + Math.cos(a1) * r2Out, 0.06, o.z + Math.sin(a1) * r2Out},
+                        {o.x + Math.cos(a2) * r2Out, 0.06, o.z + Math.sin(a2) * r2Out},
+                        {o.x + Math.cos(a2) * r2In, 0.06, o.z + Math.sin(a2) * r2In}
+                    }, colSec, null);
+                }
             }
         }
     }
@@ -1485,13 +2086,26 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             poly.addPoint((int) sx + rPix, (int) sy + rPix);
             poly.addPoint((int) sx - rPix, (int) sy + rPix);
 
-            int alpha = Math.max(0, (int) (p.color.getAlpha() * (p.vida / p.vidaMax)));
-            Color colFade = new Color(p.color.getRed(), p.color.getGreen(), p.color.getBlue(), alpha);
-            lista.add(new Poligono3D(poly, colFade, null, cam[2]));
+            if (calidadGrafica == CalidadGrafica.PATATA) {
+                lista.add(new Poligono3D(poly, p.color, null, cam[2]));
+            } else {
+                int alpha = Math.max(0, (int) (p.color.getAlpha() * (p.vida / p.vidaMax)));
+                Color colFade = new Color(p.color.getRed(), p.color.getGreen(), p.color.getBlue(), alpha);
+                lista.add(new Poligono3D(poly, colFade, null, cam[2]));
+            }
         }
     }
 
-    private void construirDiscoSuelo(List<Poligono3D> lista, double cx, double cz, double radio, int lados, Color color) {
+    public void construirDiscoSuelo(List<Poligono3D> lista, double cx, double cz, double radio, int lados, Color color) {
+        if (calidadGrafica == CalidadGrafica.PATATA) {
+            if (color.getRed() == 0 && color.getGreen() == 0 && color.getBlue() == 0) {
+                return;
+            }
+            lados = Math.min(lados, 10);
+        } else if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            lados = (int) (lados * 1.5);
+        }
+
         double[][] pts = new double[lados][3];
         for (int i = 0; i < lados; i++) {
             double a = (2 * Math.PI / lados) * i;
@@ -1502,12 +2116,24 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         agregarPoligono(lista, pts, color, null);
     }
 
-    private void construirParteArticulada(List<Poligono3D> lista,
-                                          double kx, double ky, double kz, double rotY,
-                                          double pivX, double pivY, double pivZ,
-                                          double pitchX, double rollZ, double extraYaw,
-                                          double offX, double offY, double offZ,
-                                          double ancho, double alto, double profundo, Color color) {
+    private void construirDiscoSueloSnap(List<Poligono3D> lista, EstadoCamaraSnapshot snap,
+                                         double cx, double cz, double radio, int lados, Color color) {
+        double[][] pts = new double[lados][3];
+        for (int i = 0; i < lados; i++) {
+            double a = (2 * Math.PI / lados) * i;
+            pts[i][0] = cx + Math.cos(a) * radio;
+            pts[i][1] = 0.025;
+            pts[i][2] = cz + Math.sin(a) * radio;
+        }
+        agregarPoligonoSnap(lista, snap, pts, color, null, null);
+    }
+
+    public void construirParteArticulada(List<Poligono3D> lista,
+                                         double kx, double ky, double kz, double rotY,
+                                         double pivX, double pivY, double pivZ,
+                                         double pitchX, double rollZ, double extraYaw,
+                                         double offX, double offY, double offZ,
+                                         double ancho, double alto, double profundo, Color color) {
         double hw = ancho / 2, hh = alto / 2, hd = profundo / 2;
         double[][] local = {
             {-hw, -hh, -hd}, {hw, -hh, -hd}, {hw, hh, -hd}, {-hw, hh, -hd},
@@ -1554,11 +2180,103 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         construirParteArticulada(lista, cx, cy, cz, rotY, 0, 0, 0, 0, 0, 0, 0, 0, 0, ancho, alto, profundo, color);
     }
 
+    private void construirCajaSnap(List<Poligono3D> lista, EstadoCamaraSnapshot snap,
+                                   double cx, double cy, double cz,
+                                   double ancho, double alto, double profundo,
+                                   double rotY, Color color, Paint textura) {
+        double hw = ancho / 2, hh = alto / 2, hd = profundo / 2;
+        double[][] local = {
+            {-hw, -hh, -hd}, {hw, -hh, -hd}, {hw, hh, -hd}, {-hw, hh, -hd},
+            {-hw, -hh,  hd}, {hw, -hh,  hd}, {hw, hh,  hd}, {-hw, hh,  hd}
+        };
+
+        double cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+        double[][] mundo = new double[8][3];
+        for (int i = 0; i < 8; i++) {
+            double bx = local[i][0];
+            double by = local[i][1];
+            double bz = local[i][2];
+            mundo[i][0] = cx + bx * cosY + bz * sinY;
+            mundo[i][1] = cy + by;
+            mundo[i][2] = cz - bx * sinY + bz * cosY;
+        }
+
+        int[][] caras = {
+            {0, 1, 2, 3}, {5, 4, 7, 6}, {4, 0, 3, 7},
+            {1, 5, 6, 2}, {3, 2, 6, 7}, {4, 5, 1, 0}
+        };
+
+        for (int i = 0; i < caras.length; i++) {
+            int[] c = caras[i];
+            Color tono;
+            if (i == 4) {
+                tono = color.brighter();
+            } else if (i == 0) {
+                tono = new Color(
+                    Math.min(255, color.getRed() + 14),
+                    Math.min(255, color.getGreen() + 12),
+                    Math.min(255, color.getBlue() + 8),
+                    color.getAlpha()
+                );
+            } else if (i == 1 || i == 2) {
+                tono = color.darker();
+            } else if (i == 5) {
+                tono = color.darker().darker();
+            } else {
+                tono = color;
+            }
+            agregarPoligonoSnap(lista, snap, new double[][]{
+                mundo[c[0]], mundo[c[1]], mundo[c[2]], mundo[c[3]]
+            }, tono, tono.darker(), textura);
+        }
+    }
+
     private void agregarCarasCaja(List<Poligono3D> lista, double[][] mundo, Color color) {
         int[][] caras = {
             {0, 1, 2, 3}, {5, 4, 7, 6}, {4, 0, 3, 7},
             {1, 5, 6, 2}, {3, 2, 6, 7}, {4, 5, 1, 0}
         };
+
+        if (calidadGrafica == CalidadGrafica.PATATA) {
+            for (int i = 0; i < 5; i++) {
+                int[] c = caras[i];
+                Color tono = (i == 4) ? color.brighter()
+                           : (i == 1 || i == 2) ? color.darker()
+                           : color;
+                agregarPoligono(lista, new double[][]{
+                    mundo[c[0]], mundo[c[1]], mundo[c[2]], mundo[c[3]]
+                }, tono, null);
+            }
+            return;
+        }
+
+        if (calidadGrafica == CalidadGrafica.PLUS_ULTRA) {
+            for (int i = 0; i < caras.length; i++) {
+                int[] c = caras[i];
+                Color tono;
+                if (i == 4) {
+                    tono = color.brighter();
+                } else if (i == 0) {
+                    tono = new Color(
+                        Math.min(255, color.getRed() + 14),
+                        Math.min(255, color.getGreen() + 12),
+                        Math.min(255, color.getBlue() + 8),
+                        color.getAlpha()
+                    );
+                } else if (i == 1 || i == 2) {
+                    tono = color.darker();
+                } else if (i == 5) {
+                    tono = color.darker().darker();
+                } else {
+                    tono = color;
+                }
+                agregarPoligono(lista, new double[][]{
+                    mundo[c[0]], mundo[c[1]], mundo[c[2]], mundo[c[3]]
+                }, tono, tono.darker());
+            }
+            return;
+        }
+
         for (int i = 0; i < caras.length; i++) {
             int[] c = caras[i];
             Color tono = (i == 4) ? color.brighter()
@@ -1581,6 +2299,17 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         return new double[]{cx, cy, cz};
     }
 
+    private double[] aEspacioCamaraSnap(EstadoCamaraSnapshot snap, double wx, double wy, double wz) {
+        double dx = wx - snap.camX;
+        double dy = wy - snap.camY;
+        double dz = wz - snap.camZ;
+
+        double cx = dx * snap.camRx + dy * snap.camRy + dz * snap.camRz;
+        double cy = dx * snap.camUx + dy * snap.camUy + dz * snap.camUz;
+        double cz = dx * snap.camFx + dy * snap.camFy + dz * snap.camFz;
+        return new double[]{cx, cy, cz};
+    }
+
     private double[] proyectarPunto(double wx, double wy, double wz) {
         double[] c = aEspacioCamara(wx, wy, wz);
         if (c[2] <= Z_NEAR) return null;
@@ -1589,13 +2318,28 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         return new double[]{sx, sy, c[2]};
     }
 
-    private void agregarPoligono(List<Poligono3D> lista, double[][] verticesMundo, Color color, Color colorBorde) {
+    public void agregarPoligono(List<Poligono3D> lista, double[][] verticesMundo, Color color, Color colorBorde) {
         int n = verticesMundo.length;
         double[][] camVerts = new double[n][3];
         for (int i = 0; i < n; i++) {
             camVerts[i] = aEspacioCamara(verticesMundo[i][0], verticesMundo[i][1], verticesMundo[i][2]);
         }
+        proyectarYAgregarPoligonoCamara(lista, camVerts, color, colorBorde, null);
+    }
 
+    private void agregarPoligonoSnap(List<Poligono3D> lista, EstadoCamaraSnapshot snap,
+                                     double[][] verticesMundo, Color color, Color colorBorde, Paint textura) {
+        int n = verticesMundo.length;
+        double[][] camVerts = new double[n][3];
+        for (int i = 0; i < n; i++) {
+            camVerts[i] = aEspacioCamaraSnap(snap, verticesMundo[i][0], verticesMundo[i][1], verticesMundo[i][2]);
+        }
+        proyectarYAgregarPoligonoCamara(lista, camVerts, color, colorBorde, textura);
+    }
+
+    private void proyectarYAgregarPoligonoCamara(List<Poligono3D> lista, double[][] camVerts,
+                                                 Color color, Color colorBorde, Paint textura) {
+        int n = camVerts.length;
         List<double[]> recortados = new ArrayList<>(n + 2);
         for (int i = 0; i < n; i++) {
             double[] actual = camVerts[i];
@@ -1635,61 +2379,10 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
 
         double profMedia = sumaZ / recortados.size();
-        lista.add(new Poligono3D(poly, color, colorBorde, profMedia));
+        lista.add(new Poligono3D(poly, color, colorBorde, textura, profMedia));
     }
 
     private void dibujarHUD(Graphics2D g2) {
-        boolean divino = caballero.isInmunidadDivinaActiva();
-
-        // Panel Vida, Resistencia e Inmunidad Divina del Caballero
-        g2.setColor(new Color(0, 0, 0, 165));
-        g2.fillRoundRect(20, 20, 290, 162, 12, 12);
-
-        g2.setColor(divino ? new Color(255, 235, 110) : Color.WHITE);
-        g2.setFont(new Font("SansSerif", Font.BOLD, 14));
-        String textoVida = divino
-                ? "VIDA: " + caballero.getVidaActual() + " / " + caballero.getVidaMaxima() + " (INMORTAL)"
-                : "VIDA: " + caballero.getVidaActual() + " / " + caballero.getVidaMaxima();
-        g2.drawString(textoVida, 35, 45);
-        g2.setColor(Color.DARK_GRAY);
-        g2.fillRect(35, 52, 255, 16);
-        g2.setColor(divino ? new Color(255, 215, 65) : new Color(215, 45, 45));
-        int anchoVida = (int) (255 * ((double) caballero.getVidaActual() / caballero.getVidaMaxima()));
-        g2.fillRect(35, 52, anchoVida, 16);
-
-        g2.setColor(Color.WHITE);
-        g2.drawString(String.format("RESISTENCIA: %.0f / %.0f", caballero.getResistenciaActual(), caballero.getResistenciaMaxima()), 35, 90);
-        g2.setColor(Color.DARK_GRAY);
-        g2.fillRect(35, 97, 255, 16);
-        g2.setColor(new Color(50, 195, 95));
-        int anchoRes = (int) (255 * (caballero.getResistenciaActual() / caballero.getResistenciaMaxima()));
-        g2.fillRect(35, 97, anchoRes, 16);
-
-        // Barra de Habilidad Especial: Inmunidad Divina
-        if (divino) {
-            g2.setColor(new Color(255, 235, 100));
-            g2.drawString(String.format("INMUNIDAD DIVINA: %.1fs", caballero.getTiempoInmunidadDivina()), 35, 136);
-            g2.setColor(Color.DARK_GRAY);
-            g2.fillRect(35, 143, 255, 16);
-            g2.setColor(new Color(255, 240, 120));
-            int anchoDiv = (int) (255 * (caballero.getTiempoInmunidadDivina() / caballero.getDuracionInmunidadDivina()));
-            g2.fillRect(35, 143, anchoDiv, 16);
-        } else if (caballero.isEspecialListo()) {
-            g2.setColor(new Color(255, 225, 75));
-            g2.drawString("INMUNIDAD DIVINA: ¡LISTA! [E]", 35, 136);
-            g2.setColor(new Color(255, 215, 55));
-            g2.fillRect(35, 143, 255, 16);
-        } else {
-            g2.setColor(new Color(235, 215, 145));
-            g2.drawString("INMUNIDAD DIVINA: " + caballero.getBajasEspecialActuales() + " / " + caballero.getBajasParaEspecial() + " bajas", 35, 136);
-            g2.setColor(Color.DARK_GRAY);
-            g2.fillRect(35, 143, 255, 16);
-            g2.setColor(new Color(225, 175, 45));
-            int anchoEsp = (int) (255 * ((double) caballero.getBajasEspecialActuales() / caballero.getBajasParaEspecial()));
-            g2.fillRect(35, 143, anchoEsp, 16);
-        }
-
-        // Barra Superior Central de Miniboss cuando hay un Ogro Pesado vivo
         OgroPesado miniboss = obtenerMinibossActivo();
         if (miniboss != null) {
             int barW = 360;
@@ -1715,11 +2408,9 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             g2.setColor(miniboss.isEnfurecido() ? new Color(235, 50, 35) : new Color(195, 55, 45));
             g2.fillRect(barX, barY, hpBossW, 14);
 
-            // Marca del umbral del 50% (Fase 2)
             g2.setColor(new Color(255, 235, 130));
             g2.fillRect(barX + barW / 2 - 1, barY - 2, 2, 18);
 
-            // Aviso de ataque especial del miniboss
             String avisoBoss = miniboss.getAvisoAtaqueHUD();
             if (!avisoBoss.isEmpty()) {
                 g2.setFont(new Font("SansSerif", Font.BOLD, 14));
@@ -1732,7 +2423,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             }
         }
 
-        // Panel Estado Espada / Escudo / Oleada y Enemigos
+        // Panel Derecho: Oleada y Enemigos
         int maxOgroPesadoActual = OgroPesado.getMaxEnArena(oleadaActual);
         boolean mostrarFilaOgroPesado = (maxOgroPesadoActual > 0 || contarOgrosPesadosActivos() > 0);
         int altoPanelDerecho = 158;
@@ -1745,17 +2436,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         g2.setFont(new Font("SansSerif", Font.BOLD, 14));
         g2.setColor(new Color(240, 200, 80));
         g2.drawString("OLEADA " + oleadaActual + "  (" + bajasEnOleada + "/" + bajasParaSiguienteOleada + " bajas)", ANCHO - 300, 45);
-
-        g2.setColor(Color.WHITE);
-        if (caballero.isTieneEspada()) {
-            g2.drawString("ESPADA: Equipada [R: Lanzar]", ANCHO - 300, 70);
-        } else {
-            g2.setColor(Color.ORANGE);
-            g2.drawString(String.format("ESPADA EN SUELO (%.1fs)", caballero.getTemporizadorEspada()), ANCHO - 300, 70);
-        }
-
-        g2.setColor(caballero.isBloqueando() ? Color.CYAN : Color.LIGHT_GRAY);
-        g2.drawString(caballero.isBloqueando() ? "ESCUDO: Bloqueando [Q]" : "ESCUDO: Listo [Q]", ANCHO - 300, 95);
 
         g2.setColor(new Color(235, 235, 235));
         g2.drawString("ENEMIGOS EN ARENA: " + contarEnemigosActivos() + " / " + getMaxEnemigosSimultaneos() + "  (Bajas: " + enemigosDerrotados + ")", ANCHO - 300, 122);
@@ -1776,7 +2456,32 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             g2.drawString("Ogros pesados: " + contarOgrosPesadosActivos() + " / " + maxOgroPesadoActual, ANCHO - 300, yFilaEnemigo);
         }
 
-        // Anuncio central al iniciar o cambiar de oleada
+        // HUD específico del Caballero
+        motorCaballero.dibujarHUD(g2, ANCHO, ALTO, miradaFijaCamara);
+
+
+        // Etiqueta de calidad gráfica, FPS objetivo y estado del 3er hilo de CPU
+        g2.setFont(new Font("SansSerif", Font.BOLD, 12));
+        String txtCalidad = (calidadGrafica == CalidadGrafica.PLUS_ULTRA && isTercerHiloActivo())
+                ? "GRÁFICOS: PLUS ULTRA  [3er HILO CPU]  |  " + fpsObjetivo + " FPS"
+                : "GRÁFICOS: " + calidadGrafica.getNombre().toUpperCase() + "  |  " + fpsObjetivo + " FPS";
+        FontMetrics fmCal = g2.getFontMetrics();
+        int wCal = fmCal.stringWidth(txtCalidad) + 20;
+        g2.setColor(new Color(0, 0, 0, 150));
+        g2.fillRoundRect(ANCHO - wCal - 20, ALTO - 44, wCal, 26, 8, 8);
+        g2.setColor(calidadGrafica == CalidadGrafica.PATATA ? new Color(145, 225, 115)
+                  : calidadGrafica == CalidadGrafica.PLUS_ULTRA ? new Color(255, 195, 75)
+                  : new Color(210, 210, 210));
+        g2.drawString(txtCalidad, ANCHO - wCal - 10, ALTO - 27);
+
+        if (miradaFijaCamara) {
+            g2.setFont(new Font("SansSerif", Font.BOLD, 12));
+            g2.setColor(new Color(0, 0, 0, 165));
+            g2.fillRoundRect(20, 190, 215, 24, 8, 8);
+            g2.setColor(new Color(95, 225, 255));
+            g2.drawString("MIRADA CÁMARA: FIJA [Ctrl Izq.]", 30, 206);
+        }
+
         if (tiempoAnuncioOleada > 0) {
             int yAnuncio = (miniboss != null) ? 148 : 85;
             g2.setFont(new Font("Serif", Font.BOLD, 28));
@@ -1788,36 +2493,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             g2.drawString(anuncioOleada, ANCHO / 2 - wOl / 2, yAnuncio);
         }
 
-        if (caballero.estaCercaDeEspada()) {
-            g2.setColor(new Color(0, 0, 0, 185));
-            g2.fillRoundRect(ANCHO / 2 - 140, ALTO / 2 + 80, 280, 36, 10, 10);
-            g2.setColor(Color.YELLOW);
-            g2.drawString("Pulsa [R] para recoger la espada", ANCHO / 2 - 118, ALTO / 2 + 103);
-        }
-
-        String msg = caballero.getMensajeHUD();
-        if (!msg.isEmpty()) {
-            g2.setFont(new Font("SansSerif", Font.BOLD, 16));
-            FontMetrics fm = g2.getFontMetrics();
-            int w = fm.stringWidth(msg);
-            g2.setColor(new Color(0, 0, 0, 160));
-            g2.fillRoundRect(ANCHO / 2 - w / 2 - 14, 14, w + 28, 30, 10, 10);
-            g2.setColor(new Color(255, 235, 130));
-            g2.drawString(msg, ANCHO / 2 - w / 2, 35);
-        }
-
-        double carga = caballero.getProgresoCarga();
-        if (carga > 0) {
-            g2.setColor(new Color(0, 0, 0, 185));
-            g2.fillRoundRect(ANCHO / 2 - 110, ALTO - 95, 220, 24, 8, 8);
-            g2.setColor(carga >= 1.0 ? new Color(75, 240, 255) : new Color(255, 210, 50));
-            g2.fillRoundRect(ANCHO / 2 - 107, ALTO - 92, (int) (214 * carga), 18, 6, 6);
-            g2.setColor(Color.WHITE);
-            g2.setFont(new Font("SansSerif", Font.BOLD, 14));
-            g2.drawString(carga >= 1.0 ? "¡ATAQUE PESADO LISTO!" : "Cargando ataque pesado...", ANCHO / 2 - 88, ALTO - 104);
-        }
-
-        if (!caballero.estaVivo()) {
+        if (!jugador.estaVivo()) {
             g2.setColor(new Color(0, 0, 0, 175));
             g2.fillRect(0, 0, ANCHO, ALTO);
 
@@ -1834,18 +2510,22 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             g2.drawString(subFin, (ANCHO - fmSub.stringWidth(subFin)) / 2, ALTO / 2 + 30);
         }
 
-        g2.setFont(new Font("SansSerif", Font.PLAIN, 12));
-        g2.setColor(new Color(0, 0, 0, 125));
-        g2.fillRoundRect(20, ALTO - 44, 675, 26, 8, 8);
-        g2.setColor(Color.WHITE);
-        String tiempoPesadoTxt = divino ? "0.5s" : "2s";
-        g2.drawString("AWSD: Mover | Clic Der.: Cámara | Clic Izq.: Atacar (" + tiempoPesadoTxt + " Pesado) | Q: Bloquear | R: Espada | E: Inmunidad | ESC: Menú", 32, ALTO - 27);
-
     }
 
     @Override
     public void keyPressed(KeyEvent e) {
         int code = e.getKeyCode();
+
+
+        if (code == KeyEvent.VK_CONTROL && e.getKeyLocation() == KeyEvent.KEY_LOCATION_LEFT) {
+            if (!ctrlIzquierdoPresionado && jugador.estaVivo()) {
+                miradaFijaCamara = !miradaFijaCamara;
+            }
+            ctrlIzquierdoPresionado = true;
+            return;
+        }
+
+        motorCaballero.procesarKeyPressed(e, teclas, enemigos);
 
         if (code == KeyEvent.VK_ESCAPE && alVolverAlMenu != null) {
             detener();
@@ -1853,18 +2533,12 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             return;
         }
 
-        if (!caballero.estaVivo() && code == KeyEvent.VK_ENTER) {
+        if (!jugador.estaVivo() && code == KeyEvent.VK_ENTER) {
             iniciarPartida(personajeActualId);
             return;
         }
 
         if (code < teclas.length) {
-            if (!teclas[code] && caballero.estaVivo()) {
-                if (code == KeyEvent.VK_R) {
-                } else if (code == KeyEvent.VK_E) {
-                    caballero.activarInmunidadDivina();
-                }
-            }
             teclas[code] = true;
         }
     }
@@ -1872,6 +2546,13 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     @Override
     public void keyReleased(KeyEvent e) {
         int code = e.getKeyCode();
+
+ 
+        if (code == KeyEvent.VK_CONTROL && e.getKeyLocation() == KeyEvent.KEY_LOCATION_LEFT) {
+            ctrlIzquierdoPresionado = false;
+        }
+
+        motorCaballero.procesarKeyReleased(e);
         if (code < teclas.length) {
             teclas[code] = false;
         }
@@ -1879,14 +2560,15 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     @Override
     public void keyTyped(KeyEvent e) {
+             motorCaballero.procesarKeyTyped(e);
     }
 
     @Override
     public void mousePressed(MouseEvent e) {
-        if (!caballero.estaVivo()) return;
+        if (!jugador.estaVivo()) return;
 
         if (SwingUtilities.isLeftMouseButton(e)) {
-            caballero.ataquePrincipalPresionado();
+            motorCaballero.procesarMousePressed(e);
         } else if (SwingUtilities.isRightMouseButton(e)) {
             clicDerechoMantenido = true;
             ultimoRatonX = e.getX();
@@ -1896,7 +2578,8 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     @Override
     public void mouseReleased(MouseEvent e) {
-        if (SwingUtilities.isLeftMouseButton(e) && caballero.estaVivo()) {
+        if (SwingUtilities.isLeftMouseButton(e) && jugador.estaVivo()) {
+            motorCaballero.procesarMouseReleased(e, enemigos);
         } else if (SwingUtilities.isRightMouseButton(e)) {
             clicDerechoMantenido = false;
             ultimoRatonX = -1;
