@@ -5,13 +5,20 @@ import herramientas.MonitorRendimiento; // [DEV-ADMIN]
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-public class MenuInicio extends JPanel implements MouseListener, MouseMotionListener, KeyListener {
+public class MenuInicio extends JPanel implements MouseListener, MouseMotionListener, KeyListener, MouseWheelListener {
 
     @FunctionalInterface
     public interface LanzadorPartida {
@@ -21,7 +28,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
     private final int ANCHO = 1024;
     private final int ALTO = 720;
 
-    private enum PantallaMenu { PRINCIPAL, SELECCION_PERSONAJE }
+    private enum PantallaMenu { PRINCIPAL, SELECCION_PERSONAJE, HISTORIAL_VERSIONES }
     private PantallaMenu pantallaActual = PantallaMenu.PRINCIPAL;
 
     public static class InfoPersonaje {
@@ -42,6 +49,15 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         }
     }
 
+    private static class EntradaVersion {
+        final String titulo;
+        final List<String> cambios = new ArrayList<>();
+
+        EntradaVersion(String titulo) {
+            this.titulo = titulo;
+        }
+    }
+
     private final List<InfoPersonaje> personajes = new ArrayList<>();
     private int indiceSeleccionado = 0;
 
@@ -59,10 +75,18 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
     private final Rectangle btnJugar = new Rectangle(ANCHO / 2 - 160, 235, 320, 48);
     private final Rectangle btnPersonaje = new Rectangle(ANCHO / 2 - 160, 295, 320, 48);
     private final Rectangle btnSalir = new Rectangle(ANCHO / 2 - 160, 355, 320, 48);
+    private final Rectangle btnVersiones = new Rectangle(ANCHO - 212, ALTO - 82, 168, 36);
 
-    // Botones de selección de personaje
+    // Botones de selección de personaje y pantallas secundarias
     private final Rectangle btnVolver = new Rectangle(ANCHO / 2 - 130, 595, 260, 52);
     private final List<Rectangle> tarjetasPersonajes = new ArrayList<>();
+
+    // Datos y scroll del historial de versiones
+    private static final String RUTA_ARCHIVO_VERSIONES = "historial_versiones.txt";
+    private final List<EntradaVersion> historialVersiones = new ArrayList<>();
+    private final Rectangle areaHistorial = new Rectangle(90, 160, ANCHO - 180, 415);
+    private int scrollVersiones = 0;
+    private int maxScrollVersiones = 0;
 
     private Point ratonPos = new Point(-1, -1);
     private final LanzadorPartida alPulsarJugar;
@@ -90,11 +114,13 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         addMouseListener(this);
         addMouseMotionListener(this);
         addKeyListener(this);
+        addMouseWheelListener(this);
 
         inicializarPersonajes();
         calcularTarjetas();
         calcularBotonesGraficos();
         calcularBotonesFps();
+        cargarHistorialVersiones();
 
         for (int i = 0; i < 45; i++) {
             chispas.add(crearChispa(true));
@@ -173,6 +199,91 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         }
     }
 
+    private void cargarHistorialVersiones() {
+        historialVersiones.clear();
+        List<String> lineas = new ArrayList<>();
+
+        try {
+            Path rutaExterna = Paths.get(RUTA_ARCHIVO_VERSIONES);
+            if (Files.exists(rutaExterna)) {
+                lineas = Files.readAllLines(rutaExterna, StandardCharsets.UTF_8);
+            } else {
+                InputStream is = MenuInicio.class.getResourceAsStream("/recursos/" + RUTA_ARCHIVO_VERSIONES);
+                if (is != null) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                        String l;
+                        while ((l = br.readLine()) != null) {
+                            lineas.add(l);
+                        }
+                    }
+                } else {
+                    String plantilla = String.join(System.lineSeparator(),
+                        "# Historial de versiones de Lost Medievil",
+                        "# Añade nuevas versiones arriba usando [vX.X] - Título y debajo los cambios con '-'.",
+                        "",
+                        "[v1.1] - Miniboss y Mejoras Gráficas",
+                        "- Añadido el Miniboss Ogro Pesado a partir de la oleada 7 (con Fase 2: Furia del Coloso).",
+                        "- Añadido selector de calidad gráfica: PATATA, Normal y Plus Ultra (con 3er hilo de CPU).",
+                        "- Añadido selector de límite de fotogramas (60 FPS y 90 FPS).",
+                        "- Añadido botón de Historial de Versiones en el menú principal.",
+                        "",
+                        "[v1.0] - Lanzamiento Inicial",
+                        "- Arena del Coliseo 3D con 8 columnas y muros circulares.",
+                        "- Personaje jugable: Caballero con espada lanzable, bloqueo con escudo e Inmunidad Divina.",
+                        "- Enemigos iniciales: Duendes (oleada 1) y Ogros Ligeros (oleada 4)."
+                    );
+                    try {
+                        Files.writeString(rutaExterna, plantilla, StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {
+                    }
+                    for (String l : plantilla.split("\\R")) {
+                        lineas.add(l);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            EntradaVersion error = new EntradaVersion("Error al leer " + RUTA_ARCHIVO_VERSIONES);
+            error.cambios.add("Comprueba que el archivo esté guardado en codificación UTF-8.");
+            historialVersiones.add(error);
+            return;
+        }
+
+        EntradaVersion actual = null;
+        for (String raw : lineas) {
+            String linea = raw.trim();
+            if (linea.isEmpty() || linea.startsWith("#") || linea.startsWith("//")) {
+                continue;
+            }
+
+            if (linea.startsWith("[") && linea.contains("]")) {
+                int cierre = linea.indexOf(']');
+                String version = linea.substring(1, cierre).trim();
+                String resto = linea.substring(cierre + 1).trim();
+                if (resto.startsWith("-") || resto.startsWith(":")) {
+                    resto = resto.substring(1).trim();
+                }
+                String tituloCompleto = resto.isEmpty() ? version : (version + "  —  " + resto);
+                actual = new EntradaVersion(tituloCompleto);
+                historialVersiones.add(actual);
+            } else {
+                if (actual == null) {
+                    actual = new EntradaVersion("Notas de actualización");
+                    historialVersiones.add(actual);
+                }
+                if (linea.startsWith("-") || linea.startsWith("*") || linea.startsWith("•")) {
+                    linea = linea.substring(1).trim();
+                }
+                actual.cambios.add(linea);
+            }
+        }
+
+        if (historialVersiones.isEmpty()) {
+            EntradaVersion vacio = new EntradaVersion("Sin versiones registradas");
+            vacio.cambios.add("Edita el archivo '" + RUTA_ARCHIVO_VERSIONES + "' en la carpeta del proyecto para añadir notas.");
+            historialVersiones.add(vacio);
+        }
+    }
+
     private ChispaMenu crearChispa(boolean aleatoriaEnY) {
         ChispaMenu c = new ChispaMenu();
         c.x = random.nextDouble() * ANCHO;
@@ -227,8 +338,10 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
         if (pantallaActual == PantallaMenu.PRINCIPAL) {
             dibujarMenuPrincipal(g2);
-        } else {
+        } else if (pantallaActual == PantallaMenu.SELECCION_PERSONAJE) {
             dibujarSeleccionPersonaje(g2);
+        } else {
+            dibujarHistorialVersiones(g2);
         }
 
         MonitorRendimiento.finRender(0, chispas.size(), calidadSeleccionada.getNombre() + " (Menú)", false, fpsSeleccionado); // [DEV-ADMIN]
@@ -259,6 +372,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         dibujarBoton(g2, btnJugar, "JUGAR", true);
         dibujarBoton(g2, btnPersonaje, "CAMBIAR PERSONAJE", false);
         dibujarBoton(g2, btnSalir, "SALIR", false);
+        dibujarBotonCompacto(g2, btnVersiones, "VERSIONES");
 
         dibujarSelectorGraficos(g2);
         dibujarSelectorFps(g2);
@@ -474,6 +588,131 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         dibujarBoton(g2, btnVolver, "VOLVER AL MENÚ", false);
     }
 
+    private void dibujarHistorialVersiones(Graphics2D g2) {
+        String titulo = "HISTORIAL DE VERSIONES";
+        g2.setFont(new Font("Serif", Font.BOLD, 42));
+        FontMetrics fm = g2.getFontMetrics();
+        g2.setColor(new Color(230, 190, 85));
+        g2.drawString(titulo, (ANCHO - fm.stringWidth(titulo)) / 2, 105);
+
+        g2.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        String sub = "Archivo editable: " + RUTA_ARCHIVO_VERSIONES + "  (Rueda del ratón o ↑/↓ para desplazarte)";
+        FontMetrics fmSub = g2.getFontMetrics();
+        g2.setColor(new Color(190, 185, 175));
+        g2.drawString(sub, (ANCHO - fmSub.stringWidth(sub)) / 2, 136);
+
+        // Panel contenedor
+        g2.setColor(new Color(26, 23, 34, 225));
+        g2.fillRoundRect(areaHistorial.x, areaHistorial.y, areaHistorial.width, areaHistorial.height, 14, 14);
+        g2.setStroke(new BasicStroke(2f));
+        g2.setColor(new Color(175, 140, 70, 185));
+        g2.drawRoundRect(areaHistorial.x, areaHistorial.y, areaHistorial.width, areaHistorial.height, 14, 14);
+
+        Font fontTituloVer = new Font("Serif", Font.BOLD, 21);
+        Font fontCambio = new Font("SansSerif", Font.PLAIN, 15);
+        FontMetrics fmVer = g2.getFontMetrics(fontTituloVer);
+        FontMetrics fmCam = g2.getFontMetrics(fontCambio);
+
+        int paddingX = 28;
+        int anchoTexto = areaHistorial.width - paddingX * 2 - 22;
+
+        // Calcular altura total para el scroll
+        int altoTotal = 24;
+        for (EntradaVersion entrada : historialVersiones) {
+            altoTotal += fmVer.getHeight() + 10;
+            for (String cambio : entrada.cambios) {
+                List<String> envueltas = envolverTexto(cambio, fmCam, anchoTexto - 18);
+                altoTotal += envueltas.size() * (fmCam.getHeight() + 3) + 4;
+            }
+            altoTotal += 20;
+        }
+
+        maxScrollVersiones = Math.max(0, altoTotal - areaHistorial.height);
+        scrollVersiones = Math.max(0, Math.min(maxScrollVersiones, scrollVersiones));
+
+        Shape clipOriginal = g2.getClip();
+        g2.setClip(areaHistorial.x + 2, areaHistorial.y + 2, areaHistorial.width - 4, areaHistorial.height - 4);
+
+        int cursorY = areaHistorial.y + 34 - scrollVersiones;
+        int inicioX = areaHistorial.x + paddingX;
+
+        for (EntradaVersion entrada : historialVersiones) {
+            // Barra decorativa lateral + título de versión
+            g2.setColor(new Color(230, 190, 85));
+            g2.fillRect(inicioX, cursorY - fmVer.getAscent() + 3, 4, fmVer.getAscent());
+
+            g2.setFont(fontTituloVer);
+            g2.setColor(new Color(245, 210, 105));
+            g2.drawString(entrada.titulo, inicioX + 12, cursorY);
+
+            cursorY += 8;
+            g2.setColor(new Color(150, 125, 70, 110));
+            g2.drawLine(inicioX, cursorY, areaHistorial.x + areaHistorial.width - paddingX - 12, cursorY);
+            cursorY += fmCam.getAscent() + 8;
+
+            g2.setFont(fontCambio);
+            for (String cambio : entrada.cambios) {
+                List<String> envueltas = envolverTexto(cambio, fmCam, anchoTexto - 18);
+                for (int i = 0; i < envueltas.size(); i++) {
+                    if (i == 0) {
+                        g2.setColor(new Color(230, 190, 85));
+                        g2.drawString("•", inicioX + 8, cursorY);
+                    }
+                    g2.setColor(new Color(220, 215, 205));
+                    g2.drawString(envueltas.get(i), inicioX + 24, cursorY);
+                    cursorY += fmCam.getHeight() + 3;
+                }
+                cursorY += 4;
+            }
+            cursorY += 18;
+        }
+
+        g2.setClip(clipOriginal);
+
+        // Barra de desplazamiento lateral si el contenido excede el alto
+        if (maxScrollVersiones > 0) {
+            int trackX = areaHistorial.x + areaHistorial.width - 14;
+            int trackY = areaHistorial.y + 12;
+            int trackH = areaHistorial.height - 24;
+
+            g2.setColor(new Color(45, 40, 56, 180));
+            g2.fillRoundRect(trackX, trackY, 6, trackH, 6, 6);
+
+            double ratioVisible = (double) areaHistorial.height / altoTotal;
+            int thumbH = Math.max(30, (int) (trackH * ratioVisible));
+            int thumbY = trackY + (int) ((trackH - thumbH) * ((double) scrollVersiones / maxScrollVersiones));
+
+            g2.setColor(new Color(220, 180, 80));
+            g2.fillRoundRect(trackX, thumbY, 6, thumbH, 6, 6);
+        }
+
+        dibujarBoton(g2, btnVolver, "VOLVER AL MENÚ", false);
+    }
+
+    private List<String> envolverTexto(String texto, FontMetrics fm, int maxAncho) {
+        List<String> resultado = new ArrayList<>();
+        String[] palabras = texto.split("\\s+");
+        StringBuilder lineaActual = new StringBuilder();
+
+        for (String palabra : palabras) {
+            if (lineaActual.length() == 0) {
+                lineaActual.append(palabra);
+            } else {
+                String prueba = lineaActual + " " + palabra;
+                if (fm.stringWidth(prueba) <= maxAncho) {
+                    lineaActual.append(" ").append(palabra);
+                } else {
+                    resultado.add(lineaActual.toString());
+                    lineaActual = new StringBuilder(palabra);
+                }
+            }
+        }
+        if (lineaActual.length() > 0) {
+            resultado.add(lineaActual.toString());
+        }
+        return resultado;
+    }
+
     private void dibujarBoton(Graphics2D g2, Rectangle rect, String texto, boolean destacado) {
         boolean hover = rect.contains(ratonPos);
 
@@ -500,6 +739,25 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         g2.drawString(texto, tx, ty);
     }
 
+    private void dibujarBotonCompacto(Graphics2D g2, Rectangle rect, String texto) {
+        boolean hover = rect.contains(ratonPos);
+
+        g2.setColor(hover ? new Color(68, 60, 78) : new Color(38, 34, 46));
+        g2.fillRoundRect(rect.x, rect.y, rect.width, rect.height, 10, 10);
+
+        g2.setStroke(new BasicStroke(hover ? 2.5f : 1.5f));
+        g2.setColor(hover ? new Color(250, 215, 105) : new Color(185, 150, 70));
+        g2.drawRoundRect(rect.x, rect.y, rect.width, rect.height, 10, 10);
+
+        g2.setFont(new Font("Serif", Font.BOLD, 15));
+        FontMetrics fm = g2.getFontMetrics();
+        int tx = rect.x + (rect.width - fm.stringWidth(texto)) / 2;
+        int ty = rect.y + (rect.height + fm.getAscent() - fm.getDescent()) / 2;
+
+        g2.setColor(hover ? Color.WHITE : new Color(230, 215, 180));
+        g2.drawString(texto, tx, ty);
+    }
+
     @Override
     public void keyPressed(KeyEvent e) {
         if (MonitorRendimiento.esAtajoActivacion(e)) { // [DEV-ADMIN]
@@ -509,6 +767,22 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
                 repaint(); // [DEV-ADMIN]
             } // [DEV-ADMIN]
         } // [DEV-ADMIN]
+
+        if (pantallaActual == PantallaMenu.HISTORIAL_VERSIONES) {
+            if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
+                pantallaActual = PantallaMenu.PRINCIPAL;
+                repaint();
+            } else if (e.getKeyCode() == KeyEvent.VK_DOWN) {
+                scrollVersiones = Math.min(maxScrollVersiones, scrollVersiones + 28);
+                repaint();
+            } else if (e.getKeyCode() == KeyEvent.VK_UP) {
+                scrollVersiones = Math.max(0, scrollVersiones - 28);
+                repaint();
+            }
+        } else if (pantallaActual == PantallaMenu.SELECCION_PERSONAJE && e.getKeyCode() == KeyEvent.VK_ESCAPE) {
+            pantallaActual = PantallaMenu.PRINCIPAL;
+            repaint();
+        }
     }
 
     @Override
@@ -530,12 +804,24 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
     }
 
     @Override
+    public void mouseWheelMoved(MouseWheelEvent e) {
+        if (pantallaActual == PantallaMenu.HISTORIAL_VERSIONES) {
+            scrollVersiones += e.getWheelRotation() * 28;
+            scrollVersiones = Math.max(0, Math.min(maxScrollVersiones, scrollVersiones));
+            repaint();
+        }
+    }
+
+    @Override
     public void mouseMoved(MouseEvent e) {
         ratonPos = e.getPoint();
         boolean sobreInteractivo = false;
 
         if (pantallaActual == PantallaMenu.PRINCIPAL) {
-            sobreInteractivo = btnJugar.contains(ratonPos) || btnPersonaje.contains(ratonPos) || btnSalir.contains(ratonPos);
+            sobreInteractivo = btnJugar.contains(ratonPos)
+                    || btnPersonaje.contains(ratonPos)
+                    || btnSalir.contains(ratonPos)
+                    || btnVersiones.contains(ratonPos);
             for (Rectangle rectGraf : botonesGraficos) {
                 if (rectGraf.contains(ratonPos)) {
                     sobreInteractivo = true;
@@ -548,13 +834,15 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
                     break;
                 }
             }
-        } else {
+        } else if (pantallaActual == PantallaMenu.SELECCION_PERSONAJE) {
             if (btnVolver.contains(ratonPos)) sobreInteractivo = true;
             for (int i = 0; i < tarjetasPersonajes.size(); i++) {
                 if (tarjetasPersonajes.get(i).contains(ratonPos) && personajes.get(i).desbloqueado) {
                     sobreInteractivo = true;
                 }
             }
+        } else if (pantallaActual == PantallaMenu.HISTORIAL_VERSIONES) {
+            sobreInteractivo = btnVolver.contains(ratonPos);
         }
 
         setCursor(Cursor.getPredefinedCursor(sobreInteractivo ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
@@ -574,6 +862,12 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
                 return;
             } else if (btnPersonaje.contains(p)) {
                 pantallaActual = PantallaMenu.SELECCION_PERSONAJE;
+                repaint();
+                return;
+            } else if (btnVersiones.contains(p)) {
+                cargarHistorialVersiones();
+                scrollVersiones = 0;
+                pantallaActual = PantallaMenu.HISTORIAL_VERSIONES;
                 repaint();
                 return;
             } else if (btnSalir.contains(p)) {
@@ -608,6 +902,11 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
                         break;
                     }
                 }
+            }
+        } else if (pantallaActual == PantallaMenu.HISTORIAL_VERSIONES) {
+            if (btnVolver.contains(p)) {
+                pantallaActual = PantallaMenu.PRINCIPAL;
+                repaint();
             }
         }
     }

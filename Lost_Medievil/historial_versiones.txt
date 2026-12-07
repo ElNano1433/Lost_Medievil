@@ -1,0 +1,17 @@
+# Historial de versiones de Lost Medievil
+# Para añadir una versión nueva, escríbela arriba con el formato [vX.X] - Título
+# y debajo pon los cambios empezando cada línea con un guion (-).
+
+[v1.2] - Mejoras Gráficas
+- Añadido selector de calidad gráfica: PATATA, Normal y Plus Ultra (con 3er hilo de CPU).
+- Añadido selector de límite de fotogramas (60 FPS y 90 FPS).
+- Añadido botón de Historial de Versiones en el menú principal.
+
+[v1.1] - Miniboss
+- Añadido el Miniboss Ogro Pesado a partir de la oleada 7 (con Fase 2: Furia del Coloso).
+- Corrección de errores menores relacionados con el Caballero.
+
+[v1.0] - Lanzamiento Inicial
+- Arena del Coliseo 3D con 8 columnas y muros circulares.
+- Personaje jugable: Caballero con espada lanzable, bloqueo con escudo e Inmunidad Divina.
+- Enemigos iniciales: Duendes (oleada 1) y Ogros Ligeros (oleada 4).
