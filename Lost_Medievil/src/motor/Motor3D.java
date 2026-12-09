@@ -52,7 +52,6 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     private Coliseo coliseo;
     private Motor3DCaballero motorCaballero;
-    private Motor3DArquera motorArquera;
     private Personaje jugador;
     private List<Entidad> enemigos = new ArrayList<>();
     private Random random = new Random();
@@ -393,15 +392,8 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
 
         switch (idPersonaje) {
-            case "arquera":
-            case "arquero":
-                motorCaballero = null;
-                motorArquera = new Motor3DArquera(this, 0, 0);
-                jugador = motorArquera.getArquera();
-                break;
             case "caballero":
             default:
-                motorArquera = null;
                 motorCaballero = new Motor3DCaballero(this, 0, 0);
                 jugador = motorCaballero.getCaballero();
                 break;
@@ -610,9 +602,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
         if (jugador.estaVivo()) {
             if (bajasEnOleada >= bajasParaSiguienteOleada) {
-                int hpCurados = (motorArquera != null)
-                        ? motorArquera.curarFinOleada(0.15)
-                        : motorCaballero.curarFinOleada(0.15);
+                int hpCurados = motorCaballero.curarFinOleada(0.15);
 
                 oleadaActual++;
                 bajasEnOleada = 0;
@@ -660,23 +650,14 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             }
         }
 
-        if (motorArquera != null) {
-            motorArquera.actualizar(teclas, camYaw, coliseo, dt);
-        } else if (motorCaballero != null) {
-            motorCaballero.actualizar(teclas, camYaw, coliseo, dt);
-        }
+        motorCaballero.actualizar(teclas, camYaw, coliseo, dt);
 
         if (jugador.estaVivo() && miradaFijaCamara) {
             jugador.rotacionY = camYaw;
         }
 
         actualizarEnemigos(dt);
-
-        if (motorArquera != null) {
-            motorArquera.actualizarPostEnemigos(enemigos, dt);
-        } else if (motorCaballero != null) {
-            motorCaballero.actualizarPostEnemigos(enemigos, dt);
-        }
+        motorCaballero.actualizarPostEnemigos(enemigos, dt);
 
         if (tercerHiloActivo) {
             synchronized (colaChispasHilo3) {
@@ -781,11 +762,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                 if (!enemigo.estaVivo()) {
                     enemigosDerrotados++;
                     bajasEnOleada++;
-                    if (motorArquera != null) {
-                        motorArquera.registrarBajaEnemigo();
-                    } else if (motorCaballero != null) {
-                        motorCaballero.registrarBajaEnemigo();
-                    }
+                    motorCaballero.registrarBajaEnemigo();
 
                     Color colParticula;
                     int cantParticulas = 14;
@@ -817,7 +794,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
                     continue;
                 }
 
-                enemigo.actualizarIA(jugador, enemigos, dt);
+                enemigo.actualizarIA(motorCaballero.getCaballero(), enemigos, dt);
 
                 if (enemigo instanceof OgroPesado) {
                     OgroPesado op = (OgroPesado) enemigo;
@@ -1053,12 +1030,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         }
 
         construirOndas3D(listaRender);
-
-        if (motorArquera != null) {
-            motorArquera.construirModelo3D(listaRender);
-        } else if (motorCaballero != null) {
-            motorCaballero.construirModelo3D(listaRender);
-        }
+        motorCaballero.construirModelo3D(listaRender);
 
         for (Entidad e : enemigos) {
             if (e instanceof Duende) {
@@ -2495,12 +2467,8 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             g2.drawString("Ogros pesados: " + contarOgrosPesadosActivos() + " / " + maxOgroPesadoActual, ANCHO - 300, yFilaEnemigo);
         }
 
-        // HUD específico del personaje activo
-        if (motorArquera != null) {
-            motorArquera.dibujarHUD(g2, ANCHO, ALTO, miradaFijaCamara);
-        } else if (motorCaballero != null) {
-            motorCaballero.dibujarHUD(g2, ANCHO, ALTO, miradaFijaCamara);
-        }
+        // HUD específico del Caballero
+        motorCaballero.dibujarHUD(g2, ANCHO, ALTO, miradaFijaCamara);
 
         // Monitor de Rendimiento en vivo (Alt + Ñ)
         MonitorRendimiento.dibujarHUD(g2, ANCHO, ALTO); // [DEV-ADMIN]
@@ -2578,11 +2546,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             return;
         }
 
-        if (motorArquera != null) {
-            motorArquera.procesarKeyPressed(e, teclas, enemigos);
-        } else if (motorCaballero != null) {
-            motorCaballero.procesarKeyPressed(e, teclas, enemigos);
-        }
+        motorCaballero.procesarKeyPressed(e, teclas, enemigos);
 
         if (code == KeyEvent.VK_ESCAPE && alVolverAlMenu != null) {
             detener();
@@ -2612,12 +2576,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             ctrlIzquierdoPresionado = false;
         }
 
-        if (motorArquera != null) {
-            motorArquera.procesarKeyReleased(e);
-        } else if (motorCaballero != null) {
-            motorCaballero.procesarKeyReleased(e);
-        }
-
+        motorCaballero.procesarKeyReleased(e);
         if (code < teclas.length) {
             teclas[code] = false;
         }
@@ -2632,10 +2591,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
             } // [DEV-ADMIN]
             return; // [DEV-ADMIN]
         } // [DEV-ADMIN]
-
-        if (motorCaballero != null) {
-            motorCaballero.procesarKeyTyped(e);
-        }
+        motorCaballero.procesarKeyTyped(e);
     }
 
     @Override
@@ -2643,11 +2599,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         if (!jugador.estaVivo()) return;
 
         if (SwingUtilities.isLeftMouseButton(e)) {
-            if (motorArquera != null) {
-                motorArquera.procesarMousePressed(e);
-            } else if (motorCaballero != null) {
-                motorCaballero.procesarMousePressed(e);
-            }
+            motorCaballero.procesarMousePressed(e);
         } else if (SwingUtilities.isRightMouseButton(e)) {
             clicDerechoMantenido = true;
             ultimoRatonX = e.getX();
@@ -2658,11 +2610,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     @Override
     public void mouseReleased(MouseEvent e) {
         if (SwingUtilities.isLeftMouseButton(e) && jugador.estaVivo()) {
-            if (motorArquera != null) {
-                motorArquera.procesarMouseReleased(e, enemigos);
-            } else if (motorCaballero != null) {
-                motorCaballero.procesarMouseReleased(e, enemigos);
-            }
+            motorCaballero.procesarMouseReleased(e, enemigos);
         } else if (SwingUtilities.isRightMouseButton(e)) {
             clicDerechoMantenido = false;
             ultimoRatonX = -1;

@@ -143,13 +143,13 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
             true
         ));
         personajes.add(new InfoPersonaje(
-        	    "arquera",
-        	    "Arquera",
-        	    "Arco Largo y Agilidad",
-        	    "Vida: 150  |  Resistencia: 120",
-        	    new Color(45, 145, 75),
-        	    true
-        	));
+            "arquero",
+            "???",
+            "Próximamente",
+            "Personaje bloqueado",
+            new Color(85, 85, 95),
+            false
+        ));
         personajes.add(new InfoPersonaje(
             "mago",
             "???",

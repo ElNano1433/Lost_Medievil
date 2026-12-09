@@ -2,7 +2,7 @@ package herramientas;
 
 import enemigos.Enemigo;
 import entidades.Entidad;
-import entidades.Personaje;
+import personajes.caballero.Caballero;
 
 import java.awt.*;
 import java.awt.event.KeyEvent;
@@ -13,6 +13,7 @@ import java.util.Map;
 /**
  * HERRAMIENTA DE DESARROLLO (Temporal).
  * Tecla [Ñ]: Activa/desactiva el Modo Admin (Inmortalidad + 777 de daño).
+ * Para eliminarla del proyecto: borra esta clase y las líneas marcadas con // [DEV-ADMIN] en Motor3D.java.
  */
 public final class ModoAdminDev {
 
@@ -36,17 +37,17 @@ public final class ModoAdminDev {
         return ext != KeyEvent.VK_UNDEFINED && ext == KeyEvent.getExtendedKeyCodeForChar('ñ');
     }
 
-    public static void procesarKeyPressed(KeyEvent e, Personaje jugador) {
+    public static void procesarKeyPressed(KeyEvent e, Caballero caballero) {
         if (esTeclaEnie(e) && !teclaEnieBloqueada) {
             teclaEnieBloqueada = true;
-            alternarModo(jugador);
+            alternarModo(caballero);
         }
     }
 
-    public static void procesarKeyTyped(KeyEvent e, Personaje jugador) {
+    public static void procesarKeyTyped(KeyEvent e, Caballero caballero) {
         if (esTeclaEnie(e) && !teclaEnieBloqueada) {
             teclaEnieBloqueada = true;
-            alternarModo(jugador);
+            alternarModo(caballero);
         }
     }
 
@@ -56,10 +57,10 @@ public final class ModoAdminDev {
         }
     }
 
-    private static void alternarModo(Personaje jugador) {
+    private static void alternarModo(Caballero caballero) {
         activo = !activo;
-        if (activo && jugador != null && jugador.estaVivo()) {
-            jugador.curarPorcentaje(1.0);
+        if (activo && caballero != null && caballero.estaVivo()) {
+            caballero.curarPorcentaje(1.0);
         }
         System.out.println("[DEV] Modo Admin: " + (activo ? "ACTIVADO (Inmortal | 777 daño)" : "DESACTIVADO"));
     }
@@ -67,10 +68,10 @@ public final class ModoAdminDev {
     /**
      * Mantiene al personaje inmortal restaurando su salud al máximo en cada fotograma.
      */
-    public static void mantenerInmortalidad(Personaje jugador) {
-        if (activo && jugador != null && jugador.estaVivo()) {
-            if (jugador.getVidaActual() < jugador.getVidaMaxima()) {
-                jugador.curarPorcentaje(1.0);
+    public static void mantenerInmortalidad(Caballero caballero) {
+        if (activo && caballero != null && caballero.estaVivo()) {
+            if (caballero.getVidaActual() < caballero.getVidaMaxima()) {
+                caballero.curarPorcentaje(1.0);
             }
         }
     }

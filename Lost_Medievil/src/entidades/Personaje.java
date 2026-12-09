@@ -33,14 +33,6 @@ public abstract class Personaje extends Entidad {
     public void recibirDanio(int cantidad) {
         this.vidaActual = Math.max(0, this.vidaActual - cantidad);
     }
-    
-    public int curarPorcentaje(double porcentaje) {
-        if (!estaVivo()) return 0;
-        int cantidad = (int) Math.round(vidaMaxima * porcentaje);
-        int vidaAntes = vidaActual;
-        vidaActual = Math.min(vidaMaxima, vidaActual + cantidad);
-        return vidaActual - vidaAntes;
-    }
 
     public boolean estaVivo() {
         return vidaActual > 0;
