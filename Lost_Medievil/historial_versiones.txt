@@ -2,6 +2,10 @@
 # Para añadir una versión nueva, escríbela arriba con el formato [vX.X] - Título
 # y debajo pon los cambios empezando cada línea con un guion (-).
 
+[v1.3] - Nuevo Fondo del Menú
+- Añadido un nuevo fondo animado en el menú principal.
+- Adaptado el fondo del menú según la calidad gráfica seleccionada para mejorar el rendimiento.
+
 [v1.2] - Mejoras Gráficas
 - Añadido selector de calidad gráfica: PATATA, Normal y Plus Ultra (con 3er hilo de CPU).
 - Añadido selector de límite de fotogramas (60 FPS y 90 FPS).

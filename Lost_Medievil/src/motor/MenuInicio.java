@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -92,11 +91,8 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
     private final LanzadorPartida alPulsarJugar;
     private boolean bloqueoAltEnye = false; // [DEV-ADMIN]
 
-    private static class ChispaMenu {
-        double x, y, vy, vx, tamano, alpha;
-    }
-    private final List<ChispaMenu> chispas = new ArrayList<>();
-    private final Random random = new Random();
+    private final FondoEpicoMenu fondoEpico;
+    private long ultimoTickNs;
     private final Timer timerAnimacion;
 
     public MenuInicio(Consumer<String> alPulsarJugar) {
@@ -122,12 +118,18 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         calcularBotonesFps();
         cargarHistorialVersiones();
 
-        for (int i = 0; i < 45; i++) {
-            chispas.add(crearChispa(true));
-        }
+        fondoEpico = new FondoEpicoMenu(ANCHO, ALTO);
+        fondoEpico.setCalidad(calidadSeleccionada);
 
-        timerAnimacion = new Timer(30, e -> {
-            actualizarChispas();
+        ultimoTickNs = System.nanoTime();
+        int delayInicial = Math.max(10, 1000 / fpsSeleccionado);
+
+        timerAnimacion = new Timer(delayInicial, e -> {
+            long ahora = System.nanoTime();
+            double dt = Math.min(0.05, (ahora - ultimoTickNs) / 1_000_000_000.0);
+            ultimoTickNs = ahora;
+
+            fondoEpico.actualizar(dt, ratonPos);
             repaint();
         });
         timerAnimacion.start();
@@ -284,30 +286,9 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
         }
     }
 
-    private ChispaMenu crearChispa(boolean aleatoriaEnY) {
-        ChispaMenu c = new ChispaMenu();
-        c.x = random.nextDouble() * ANCHO;
-        c.y = aleatoriaEnY ? random.nextDouble() * ALTO : ALTO + 10;
-        c.vy = 0.6 + random.nextDouble() * 1.4;
-        c.vx = (random.nextDouble() - 0.5) * 0.5;
-        c.tamano = 2 + random.nextDouble() * 3.5;
-        c.alpha = 80 + random.nextDouble() * 140;
-        return c;
-    }
-
-    private void actualizarChispas() {
-        for (int i = 0; i < chispas.size(); i++) {
-            ChispaMenu c = chispas.get(i);
-            c.x += c.vx;
-            c.y -= c.vy;
-            if (c.y < -10) {
-                chispas.set(i, crearChispa(false));
-            }
-        }
-    }
-
     public void activarAnimacion(boolean activa) {
         if (activa && !timerAnimacion.isRunning()) {
+            ultimoTickNs = System.nanoTime();
             timerAnimacion.start();
         } else if (!activa && timerAnimacion.isRunning()) {
             timerAnimacion.stop();
@@ -320,21 +301,22 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
         super.paintComponent(g);
         Graphics2D g2 = (Graphics2D) g;
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        //g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        if (calidadSeleccionada == Motor3D.CalidadGrafica.PATATA) {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_SPEED);
+        } else {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_DEFAULT);
+        }
 
-        GradientPaint fondo = new GradientPaint(0, 0, new Color(20, 18, 26), 0, ALTO, new Color(42, 26, 22));
-        g2.setPaint(fondo);
-        g2.fillRect(0, 0, ANCHO, ALTO);
+        boolean esPantallaSecundaria = (pantallaActual != PantallaMenu.PRINCIPAL);
+        fondoEpico.dibujar(g2, esPantallaSecundaria);
 
         g2.setColor(new Color(180, 145, 65, 110));
         g2.setStroke(new BasicStroke(2f));
         g2.drawRect(24, 24, ANCHO - 48, ALTO - 48);
         g2.drawRect(30, 30, ANCHO - 60, ALTO - 60);
-
-        for (ChispaMenu c : chispas) {
-            g2.setColor(new Color(255, 180, 70, (int) c.alpha));
-            g2.fillOval((int) c.x, (int) c.y, (int) c.tamano, (int) c.tamano);
-        }
 
         if (pantallaActual == PantallaMenu.PRINCIPAL) {
             dibujarMenuPrincipal(g2);
@@ -344,7 +326,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
             dibujarHistorialVersiones(g2);
         }
 
-        MonitorRendimiento.finRender(0, chispas.size(), calidadSeleccionada.getNombre() + " (Menú)", false, fpsSeleccionado); // [DEV-ADMIN]
+        MonitorRendimiento.finRender(0, fondoEpico.getCantidadParticulas(), calidadSeleccionada.getNombre() + " (Menú)", false, fpsSeleccionado); // [DEV-ADMIN]
         MonitorRendimiento.dibujarHUD(g2, ANCHO, ALTO); // [DEV-ADMIN]
     }
 
@@ -877,6 +859,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
             for (int i = 0; i < botonesGraficos.length; i++) {
                 if (botonesGraficos[i].contains(p)) {
                     calidadSeleccionada = opcionesGraficos[i];
+                    fondoEpico.setCalidad(calidadSeleccionada);
                     repaint();
                     return;
                 }
@@ -886,6 +869,7 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
                 if (botonesFps[i].contains(p)) {
                     fpsSeleccionado = opcionesFps[i];
                     Motor3D.setFpsObjetivoGlobal(fpsSeleccionado);
+                    timerAnimacion.setDelay(Math.max(10, 1000 / fpsSeleccionado));
                     repaint();
                     return;
                 }
