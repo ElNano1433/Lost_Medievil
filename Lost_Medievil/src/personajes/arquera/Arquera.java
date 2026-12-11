@@ -118,8 +118,8 @@ public class Arquera extends Personaje {
     private boolean eventoAtraparBoomerang = false;
 
     public Arquera(double x, double z) {
-        // 150 vida, 100 resistencia, 6.8 velocidad (más ágil que el caballero)
-        super("Arquera", x, z, 150, 100.0, 6.8);
+        // 120 vida, 150 resistencia, 7.2 velocidad (más ágil que el caballero)
+        super("Arquera", x, z, 120, 150.0, 7.2);
     }
 
     public void setRadioArena(double radioArena) {
