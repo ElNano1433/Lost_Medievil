@@ -1,7 +1,9 @@
-package herramientas;
+package herramientas; // [DEV-ADMIN]
 
 import enemigos.Enemigo;
 import entidades.Entidad;
+import entidades.Personaje;
+import personajes.arquera.Arquera;
 import personajes.caballero.Caballero;
 
 import java.awt.*;
@@ -13,7 +15,7 @@ import java.util.Map;
 /**
  * HERRAMIENTA DE DESARROLLO (Temporal).
  * Tecla [Ñ]: Activa/desactiva el Modo Admin (Inmortalidad + 777 de daño).
- * Para eliminarla del proyecto: borra esta clase y las líneas marcadas con // [DEV-ADMIN] en Motor3D.java.
+ * Para eliminarla del proyecto: borra esta clase y las líneas marcadas con // [DEV-ADMIN].
  */
 public final class ModoAdminDev {
 
@@ -37,17 +39,17 @@ public final class ModoAdminDev {
         return ext != KeyEvent.VK_UNDEFINED && ext == KeyEvent.getExtendedKeyCodeForChar('ñ');
     }
 
-    public static void procesarKeyPressed(KeyEvent e, Caballero caballero) {
+    public static void procesarKeyPressed(KeyEvent e, Personaje personaje) {
         if (esTeclaEnie(e) && !teclaEnieBloqueada) {
             teclaEnieBloqueada = true;
-            alternarModo(caballero);
+            alternarModo(personaje);
         }
     }
 
-    public static void procesarKeyTyped(KeyEvent e, Caballero caballero) {
+    public static void procesarKeyTyped(KeyEvent e, Personaje personaje) {
         if (esTeclaEnie(e) && !teclaEnieBloqueada) {
             teclaEnieBloqueada = true;
-            alternarModo(caballero);
+            alternarModo(personaje);
         }
     }
 
@@ -57,10 +59,19 @@ public final class ModoAdminDev {
         }
     }
 
-    private static void alternarModo(Caballero caballero) {
+    private static void curarAlMaximo(Personaje personaje) {
+        if (personaje == null || !personaje.estaVivo()) return;
+        if (personaje instanceof Caballero) {
+            ((Caballero) personaje).curarPorcentaje(1.0);
+        } else if (personaje instanceof Arquera) {
+            ((Arquera) personaje).curarPorcentaje(1.0);
+        }
+    }
+
+    private static void alternarModo(Personaje personaje) {
         activo = !activo;
-        if (activo && caballero != null && caballero.estaVivo()) {
-            caballero.curarPorcentaje(1.0);
+        if (activo) {
+            curarAlMaximo(personaje);
         }
         System.out.println("[DEV] Modo Admin: " + (activo ? "ACTIVADO (Inmortal | 777 daño)" : "DESACTIVADO"));
     }
@@ -68,10 +79,10 @@ public final class ModoAdminDev {
     /**
      * Mantiene al personaje inmortal restaurando su salud al máximo en cada fotograma.
      */
-    public static void mantenerInmortalidad(Caballero caballero) {
-        if (activo && caballero != null && caballero.estaVivo()) {
-            if (caballero.getVidaActual() < caballero.getVidaMaxima()) {
-                caballero.curarPorcentaje(1.0);
+    public static void mantenerInmortalidad(Personaje personaje) {
+        if (activo && personaje != null && personaje.estaVivo()) {
+            if (personaje.getVidaActual() < personaje.getVidaMaxima()) {
+                curarAlMaximo(personaje);
             }
         }
     }
@@ -95,9 +106,8 @@ public final class ModoAdminDev {
 
         accionAtaque.run();
 
-        for (Map.Entry<Enemigo, Integer> entry : vidaAntes.entrySet()) {
-            Enemigo en = entry.getKey();
-            int hpPrevio = entry.getValue();
+        for (Enemigo en : vidaAntes.keySet()) {
+            int hpPrevio = vidaAntes.get(en);
             int danioRealizado = hpPrevio - en.getVidaActual();
 
             if (danioRealizado > 0 && en.estaVivo()) {

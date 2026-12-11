@@ -13,7 +13,7 @@ import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Random;
 
-public class Motor3DCaballero {
+public class Motor3DCaballero implements ControladorPersonaje {
 
     private final Motor3D motor;
     private Caballero caballero;
@@ -25,9 +25,15 @@ public class Motor3DCaballero {
         this.caballero = new Caballero(x, z);
     }
 
+    @Override
     public void reiniciar(double x, double z) {
         this.caballero = new Caballero(x, z);
         this.temporizadorPolvoPasos = 0.0;
+    }
+
+    @Override
+    public Personaje getPersonaje() {
+        return caballero;
     }
 
     public Caballero getCaballero() {
@@ -36,6 +42,7 @@ public class Motor3DCaballero {
 
     // --- ACTUALIZACIÓN Y CONTROLES ---
 
+    @Override
     public void actualizar(boolean[] teclas, double camYaw, Coliseo coliseo, double dt) {
         if (caballero.estaVivo()) {
             // Bloqueo con Q
@@ -62,21 +69,25 @@ public class Motor3DCaballero {
         ModoAdminDev.mantenerInmortalidad(caballero); // [DEV-ADMIN]
     }
 
+    @Override
     public void actualizarPostEnemigos(List<Entidad> enemigos, double dt) {
         ModoAdminDev.mantenerInmortalidad(caballero); // [DEV-ADMIN]
         generarEfectos(enemigos, dt);
     }
 
+    @Override
     public void registrarBajaEnemigo() {
         caballero.registrarBajaEnemigo();
     }
 
+    @Override
     public int curarFinOleada(double porcentaje) {
         int hpCurados = caballero.curarPorcentaje(porcentaje);
         generarEfectoCuracion();
         return hpCurados;
     }
 
+    @Override
     public void procesarKeyPressed(KeyEvent e, boolean[] teclas, List<Entidad> enemigos) {
         ModoAdminDev.procesarKeyPressed(e, caballero); // [DEV-ADMIN]
         int code = e.getKeyCode();
@@ -90,20 +101,24 @@ public class Motor3DCaballero {
         }
     }
 
+    @Override
     public void procesarKeyReleased(KeyEvent e) {
         ModoAdminDev.procesarKeyReleased(e); // [DEV-ADMIN]
     }
 
+    @Override
     public void procesarKeyTyped(KeyEvent e) {
         ModoAdminDev.procesarKeyTyped(e, caballero); // [DEV-ADMIN]
     }
 
+    @Override
     public void procesarMousePressed(MouseEvent e) {
         if (caballero.estaVivo() && SwingUtilities.isLeftMouseButton(e)) {
             caballero.ataquePrincipalPresionado();
         }
     }
 
+    @Override
     public void procesarMouseReleased(MouseEvent e, List<Entidad> enemigos) {
         if (caballero.estaVivo() && SwingUtilities.isLeftMouseButton(e)) {
             ModoAdminDev.ejecutarConDanioAdmin(enemigos, () -> caballero.ataquePrincipalSoltado(enemigos)); // [DEV-ADMIN]
@@ -249,6 +264,7 @@ public class Motor3DCaballero {
 
     // --- ESTRUCTURA Y RENDERIZADO 3D DEL CABALLERO ---
 
+    @Override
     public void construirModelo3D(List<Motor3D.Poligono3D> lista) {
         double tiempoGlobal = motor.getTiempoGlobal();
         double x = caballero.x;
@@ -411,6 +427,7 @@ public class Motor3DCaballero {
 
     // --- HUD DEL CABALLERO ---
 
+    @Override
     public void dibujarHUD(Graphics2D g2, int ancho, int alto, boolean miradaFijaCamara) {
         boolean divino = caballero.isInmunidadDivinaActiva();
 
