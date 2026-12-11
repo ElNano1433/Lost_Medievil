@@ -20,6 +20,8 @@ public class Motor3DArquera implements ControladorPersonaje {
     private final Random random = new Random();
     private double temporizadorPolvoPasos = 0.0;
     private double temporizadorEstelaBoomerang = 0.0;
+    private double temporizadorAuraTrance = 0.0;
+    private double temporizadorEstelaFlechas = 0.0;
 
     // Estado de animación dinámica para dar naturalidad y fluidez
     private double rotacionAnterior = 0.0;
@@ -38,6 +40,8 @@ public class Motor3DArquera implements ControladorPersonaje {
         this.arquera = new Arquera(x, z);
         this.temporizadorPolvoPasos = 0.0;
         this.temporizadorEstelaBoomerang = 0.0;
+        this.temporizadorAuraTrance = 0.0;
+        this.temporizadorEstelaFlechas = 0.0;
         this.rotacionAnterior = arquera.rotacionY;
         this.velocidadGiroSuave = 0.0;
         this.impulsoDisparo = 0.0;
@@ -113,7 +117,7 @@ public class Motor3DArquera implements ControladorPersonaje {
 
     @Override
     public void registrarBajaEnemigo() {
-        // Listo para la última habilidad de la arquera
+        arquera.registrarBajaEnemigo();
     }
 
     @Override
@@ -130,6 +134,8 @@ public class Motor3DArquera implements ControladorPersonaje {
         if (code < teclas.length && !teclas[code] && arquera.estaVivo()) {
             if (code == KeyEvent.VK_R) {
                 ModoAdminDev.ejecutarConDanioAdmin(enemigos, () -> arquera.habilidadEspecial(enemigos)); // [DEV-ADMIN]
+            } else if (code == KeyEvent.VK_F) {
+                arquera.activarTranceViento();
             }
         }
     }
@@ -181,11 +187,113 @@ public class Motor3DArquera implements ControladorPersonaje {
     }
 
     private void generarEfectos(double dt) {
-        // Polvo al correr
+        boolean enTrance = arquera.isTranceVientoActivo();
+
+        // Explosión de viento esmeralda y chispas doradas al activar el Trance del Viento
+        if (arquera.consumirEventoActivarTrance()) {
+            motor.setSacudidaCamara(0.45);
+            motor.agregarOnda(new Motor3D.OndaChoque(arquera.x, arquera.z, 3.8, 0.55, new Color(45, 235, 145)));
+            motor.agregarOnda(new Motor3D.OndaChoque(arquera.x, arquera.z, 2.4, 0.42, new Color(255, 220, 85)));
+            for (int i = 0; i < 28; i++) {
+                double ang = (2 * Math.PI / 28) * i;
+                double rad = 0.4 + random.nextDouble() * 0.5;
+                Color col = (i % 3 == 0) ? new Color(255, 228, 95, 240) : new Color(65, 248, 165, 235);
+                motor.agregarParticula(new Motor3D.Particula(
+                    arquera.x + Math.cos(ang) * rad,
+                    0.15 + random.nextDouble() * 0.7,
+                    arquera.z + Math.sin(ang) * rad,
+                    Math.cos(ang + 0.8) * (1.8 + random.nextDouble() * 1.4),
+                    1.6 + random.nextDouble() * 2.0,
+                    Math.sin(ang + 0.8) * (1.8 + random.nextDouble() * 1.4),
+                    0.75, 0.12, col, false
+                ));
+            }
+        }
+
+        // Destello de ráfaga al evadir un ataque durante el Trance del Viento
+        if (arquera.consumirEventoEvasionTrance()) {
+            motor.agregarOnda(new Motor3D.OndaChoque(arquera.x, arquera.z, 1.9, 0.28, new Color(80, 255, 180)));
+            for (int i = 0; i < 14; i++) {
+                double ang = (2 * Math.PI / 14) * i;
+                motor.agregarParticula(new Motor3D.Particula(
+                    arquera.x + Math.cos(ang) * 0.35,
+                    0.7 + random.nextDouble() * 0.9,
+                    arquera.z + Math.sin(ang) * 0.35,
+                    Math.cos(ang) * (2.2 + random.nextDouble() * 1.2),
+                    0.6 + random.nextDouble() * 1.2,
+                    Math.sin(ang) * (2.2 + random.nextDouble() * 1.2),
+                    0.38, 0.10, new Color(110, 255, 195, 235), false
+                ));
+            }
+        }
+
+        // Aura de viento esmeralda continua alrededor de los pies en Trance del Viento
+        if (enTrance) {
+            temporizadorAuraTrance += dt;
+            if (temporizadorAuraTrance >= 0.045) {
+                temporizadorAuraTrance = 0.0;
+                double ang = motor.getTiempoGlobal() * 5.2 + random.nextDouble() * 1.4;
+                double rad = 0.55 + random.nextDouble() * 0.45;
+                Color colViento = (random.nextInt(4) == 0)
+                        ? new Color(165, 255, 210, 220)
+                        : new Color(45, 235, 145, 215);
+                motor.agregarParticula(new Motor3D.Particula(
+                    arquera.x + Math.cos(ang) * rad,
+                    0.08 + random.nextDouble() * 0.22,
+                    arquera.z + Math.sin(ang) * rad,
+                    -Math.sin(ang) * 1.45,
+                    1.35 + random.nextDouble() * 1.1,
+                    Math.cos(ang) * 1.45,
+                    0.52, 0.095, colViento, false
+                ));
+            }
+        }
+
+        // Estelas doradas en cada flecha disparada en Trance del Viento
+        temporizadorEstelaFlechas += dt;
+        if (temporizadorEstelaFlechas >= 0.025) {
+            temporizadorEstelaFlechas = 0.0;
+            for (Arquera.FlechaBasica f : arquera.getFlechasBasicas()) {
+                if (f.enTrance) {
+                    Color colOro = random.nextBoolean()
+                            ? new Color(255, 218, 70, 235)
+                            : new Color(255, 245, 155, 220);
+                    motor.agregarParticula(new Motor3D.Particula(
+                        f.x - Math.sin(f.rotY) * 0.35 + (random.nextDouble() - 0.5) * 0.08,
+                        f.y + (random.nextDouble() - 0.5) * 0.08,
+                        f.z - Math.cos(f.rotY) * 0.35 + (random.nextDouble() - 0.5) * 0.08,
+                        (random.nextDouble() - 0.5) * 0.45,
+                        0.15 + random.nextDouble() * 0.3,
+                        (random.nextDouble() - 0.5) * 0.45,
+                        0.26, 0.085, colOro, false
+                    ));
+                }
+            }
+            for (Arquera.LluviaFlechas lluvia : arquera.getLluviasActivas()) {
+                if (!lluvia.enTrance) continue;
+                for (Arquera.FlechaLluvia fl : lluvia.flechas) {
+                    if (!fl.tocoSuelo && !fl.impactoEnemigo && random.nextInt(3) == 0) {
+                        motor.agregarParticula(new Motor3D.Particula(
+                            fl.x, fl.y + 0.65, fl.z,
+                            (random.nextDouble() - 0.5) * 0.35,
+                            0.6 + random.nextDouble() * 0.5,
+                            (random.nextDouble() - 0.5) * 0.35,
+                            0.24, 0.085, new Color(255, 225, 85, 230), false
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Polvo al correr (con tinte de viento esmeralda durante el Trance)
         if (arquera.isEstaMoviendose()) {
             temporizadorPolvoPasos += dt;
-            if (temporizadorPolvoPasos >= 0.11) {
+            double intervaloPasos = enTrance ? 0.075 : 0.11;
+            if (temporizadorPolvoPasos >= intervaloPasos) {
                 temporizadorPolvoPasos = 0;
+                Color colPaso = enTrance
+                        ? new Color(85, 240, 165, 195)
+                        : new Color(212, 184, 132, 165);
                 motor.agregarParticula(new Motor3D.Particula(
                     arquera.x + (random.nextDouble() - 0.5) * 0.32,
                     0.07,
@@ -193,7 +301,7 @@ public class Motor3DArquera implements ControladorPersonaje {
                     (random.nextDouble() - 0.5) * 0.7,
                     0.35 + random.nextDouble() * 0.5,
                     (random.nextDouble() - 0.5) * 0.7,
-                    0.38, 0.11, new Color(212, 184, 132, 165), true
+                    0.38, 0.11, colPaso, !enTrance
                 ));
             }
         }
@@ -203,7 +311,9 @@ public class Motor3DArquera implements ControladorPersonaje {
         if (arquera.isCargandoAtaque() && carga > 0.18) {
             double ang = random.nextDouble() * Math.PI * 2.0;
             double radio = 0.55 + random.nextDouble() * 0.45;
-            Color col = (carga >= 1.0) ? new Color(110, 255, 175, 230) : new Color(245, 215, 95, 210);
+            Color col = (carga >= 1.0)
+                    ? new Color(110, 255, 175, 230)
+                    : (enTrance ? new Color(255, 232, 95, 235) : new Color(245, 215, 95, 210));
             motor.agregarParticula(new Motor3D.Particula(
                 arquera.x + Math.cos(ang) * radio,
                 0.25 + random.nextDouble() * 0.6,
@@ -236,11 +346,13 @@ public class Motor3DArquera implements ControladorPersonaje {
             }
         }
 
-        // Eventos de impacto de flecha básica
+        // Eventos de impacto de flecha básica (0=suelo, 1=enemigo normal, 2=enemigo flecha dorada de trance)
         for (double[] ev : arquera.consumirEventosImpactoFlecha()) {
-            boolean enEnemigo = (ev[3] > 0.5);
-            Color col = enEnemigo ? new Color(255, 225, 110, 235) : new Color(210, 185, 140, 190);
-            int cant = enEnemigo ? 8 : 4;
+            int tipo = (int) Math.round(ev[3]);
+            Color col = (tipo == 2) ? new Color(255, 232, 75, 245)
+                      : (tipo == 1) ? new Color(255, 225, 110, 235)
+                      : new Color(210, 185, 140, 190);
+            int cant = (tipo == 2) ? 11 : (tipo == 1 ? 8 : 4);
             for (int i = 0; i < cant; i++) {
                 motor.agregarParticula(new Motor3D.Particula(
                     ev[0], ev[1], ev[2],
@@ -451,6 +563,52 @@ public class Motor3DArquera implements ControladorPersonaje {
         }
     }
 
+    /**
+     * Dibuja el aura de viento esmeralda giratoria bajo los pies durante el Trance del Viento.
+     */
+    private void construirAuraTrance3D(List<Motor3D.Poligono3D> lista, double x, double z, boolean esPatata) {
+        double t = motor.getTiempoGlobal();
+        double pulso = Math.sin(t * 7.5) * 0.12;
+
+        // Base luminosa esmeralda bajo los pies
+        motor.construirDiscoSuelo(lista, x, z, 1.18 + pulso, 14, new Color(35, 225, 135, 68));
+        motor.construirDiscoSuelo(lista, x, z, 0.78 - pulso * 0.5, 12, new Color(115, 255, 190, 95));
+
+        if (esPatata) return;
+
+        // 3 arcos de viento esmeralda girando rápidamente alrededor de los pies
+        double giro = t * 5.8;
+        int segmentosPorArco = 4;
+        for (int a = 0; a < 3; a++) {
+            double angInicio = giro + a * (2.0 * Math.PI / 3.0);
+            double angLargo = 1.25;
+            double yBaseArco = 0.09 + 0.06 * Math.sin(t * 6.0 + a * 2.1);
+
+            for (int s = 0; s < segmentosPorArco; s++) {
+                double f1 = (double) s / segmentosPorArco;
+                double f2 = (double) (s + 1) / segmentosPorArco;
+                double a1 = angInicio + angLargo * f1;
+                double a2 = angInicio + angLargo * f2;
+
+                double rIn = 0.84 + f1 * 0.18;
+                double rOut = 1.12 + f1 * 0.22;
+                double y1 = yBaseArco + f1 * 0.24;
+                double y2 = yBaseArco + f2 * 0.24;
+                int alpha = Math.max(30, Math.min(200, (int) (185 * (1.0 - f1 * 0.65))));
+                Color colViento = (s == 0)
+                        ? new Color(175, 255, 215, alpha)
+                        : new Color(45, 235, 150, alpha);
+
+                motor.agregarPoligono(lista, new double[][]{
+                    {x + Math.cos(a1) * rIn, y1, z + Math.sin(a1) * rIn},
+                    {x + Math.cos(a1) * rOut, y1 + 0.04, z + Math.sin(a1) * rOut},
+                    {x + Math.cos(a2) * rOut, y2 + 0.04, z + Math.sin(a2) * rOut},
+                    {x + Math.cos(a2) * rIn, y2, z + Math.sin(a2) * rIn}
+                }, colViento, null);
+            }
+        }
+    }
+
     // --- MODELO 3D ARTICULADO DE LA ARQUERA ELFA Y SUS PROYECTILES ---
 
     @Override
@@ -468,6 +626,7 @@ public class Motor3DArquera implements ControladorPersonaje {
 
         boolean bloqueando = arquera.isBloqueando();
         boolean atrapando = arquera.estaAtrapandoBoomerang();
+        boolean enTrance = arquera.isTranceVientoActivo();
         Arquera.TipoAnimacion anim = arquera.getAnimacionActual();
         double progAnim = arquera.getProgresoAnimacion();
 
@@ -487,16 +646,16 @@ public class Motor3DArquera implements ControladorPersonaje {
         Color cabelloOscuro = new Color(86, 44, 24);
 
         Color ojoBlanco = new Color(246, 246, 244);
-        Color ojoIris = new Color(68, 42, 26);
+        Color ojoIris = enTrance ? new Color(65, 245, 165) : new Color(68, 42, 26);
         Color ojoBrillo = new Color(255, 255, 255);
         Color labios = new Color(212, 136, 126);
 
         Color bronceDorado = new Color(178, 134, 54);
-        Color oroBrillo = new Color(228, 186, 92);
+        Color oroBrillo = enTrance ? new Color(255, 224, 98) : new Color(228, 186, 92);
         Color bronceSombra = new Color(130, 92, 34);
 
-        Color verdeEsmeralda = new Color(28, 86, 54);
-        Color verdeBrillo = new Color(40, 108, 70);
+        Color verdeEsmeralda = enTrance ? new Color(36, 132, 82) : new Color(28, 86, 54);
+        Color verdeBrillo = enTrance ? new Color(75, 215, 135) : new Color(40, 108, 70);
         Color verdeSombra = new Color(19, 60, 38);
 
         Color cuero = new Color(94, 55, 32);
@@ -504,9 +663,14 @@ public class Motor3DArquera implements ControladorPersonaje {
 
         Color maderaOscura = new Color(76, 42, 24);
         Color maderaVeta = new Color(102, 58, 34);
-        Color cuerdaPlata = new Color(234, 234, 230);
+        Color cuerdaPlata = enTrance ? new Color(255, 238, 145) : new Color(234, 234, 230);
         Color plumaBlanca = new Color(242, 242, 238);
         Color aceroPunta = new Color(195, 204, 214);
+
+        // Aura de viento esmeralda bajo los pies cuando el Trance del Viento está activo
+        if (enTrance) {
+            construirAuraTrance3D(lista, x, z, esPatata);
+        }
 
         // Sombra compacta en el suelo
         motor.construirDiscoSuelo(lista, x, z, 0.56, 10, new Color(0, 0, 0, 80));
@@ -743,7 +907,7 @@ public class Motor3DArquera implements ControladorPersonaje {
                 construirCajaSuave(lista, x, yBase, z, rot, carcajX, carcajY, carcajZ,
                     pitchTorso, tiltCarcaj, yawTorso, f[0], f[2] + 0.09, f[1], 0.016, 0.075, 0.052, plumaBlanca, false);
                 construirCajaSuave(lista, x, yBase, z, rot, carcajX, carcajY, carcajZ,
-                    pitchTorso, tiltCarcaj, yawTorso, f[0], f[2] + 0.135, f[1], 0.024, 0.025, 0.024, aceroPunta, false);
+                    pitchTorso, tiltCarcaj, yawTorso, f[0], f[2] + 0.135, f[1], 0.024, 0.025, 0.024, enTrance ? oroBrillo : aceroPunta, false);
             }
         }
 
@@ -847,7 +1011,9 @@ public class Motor3DArquera implements ControladorPersonaje {
         double peloPivY = cabPivY + peloBaseRel[1];
         double peloPivZ = cabPivZ + peloBaseRel[2];
 
-        double angPeloSup = 0.07 + vel * 0.34 + Math.sin(idle * 1.5) * 0.018 * quieto + Math.sin(ciclo * 2.0) * 0.045 * vel;
+        double angPeloSup = 0.07 + vel * 0.34 + (enTrance ? 0.10 : 0.0)
+                          + Math.sin(idle * (enTrance ? 4.2 : 1.5)) * (enTrance ? 0.04 : 0.018) * quieto
+                          + Math.sin(ciclo * 2.0) * 0.045 * vel;
         double rollPelo = rollCabeza * 0.6 - swayX * 1.8 - velocidadGiroSuave * 0.12;
         double lenPeloSup = 0.45;
 
@@ -898,7 +1064,6 @@ public class Motor3DArquera implements ControladorPersonaje {
         double flexionCodoIzq;
 
         if (bloqueando) {
-            // Bloqueo con el arco cruzado delante del pecho
             pitchBrazoIzq = -1.05;
             rollBrazoIzq = -0.35;
             yawBrazoIzq = yawTorso + 0.48;
@@ -967,8 +1132,10 @@ public class Motor3DArquera implements ControladorPersonaje {
             motor.construirParteArticulada(lista, x, yBase, z, rot, arcoPivX, arcoPivY, arcoPivZ,
                 pitchArco - angCuerda, rollArco, yawArco, -0.02, arcoOffY - 0.28, arcoOffZ - 0.17 - tironCuerda * 0.5, 0.015, lenCuerda, 0.015, cuerdaPlata);
 
-            // Flecha cargada (brilla verde cuando la lluvia está lista)
-            Color puntaCol = (arquera.getProgresoCarga() >= 1.0) ? new Color(110, 255, 170) : aceroPunta;
+            // Flecha cargada (brilla verde cuando la lluvia está lista, o dorada en Trance del Viento)
+            Color puntaCol = (arquera.getProgresoCarga() >= 1.0)
+                    ? new Color(110, 255, 170)
+                    : (enTrance ? new Color(255, 226, 85) : aceroPunta);
             construirCajaSuave(lista, x, yBase, z, rot, arcoPivX, arcoPivY, arcoPivZ,
                 pitchArco, rollArco, yawArco, -0.02, arcoOffY + 0.04, arcoOffZ - 0.02 - tironCuerda * 0.5, 0.018, 0.018, 0.62, maderaVeta, false);
             construirCajaSuave(lista, x, yBase, z, rot, arcoPivX, arcoPivY, arcoPivZ,
@@ -1010,7 +1177,6 @@ public class Motor3DArquera implements ControladorPersonaje {
         double flexionCodoDer;
 
         if (bloqueando) {
-            // Mano derecha sostiene el otro extremo del arco en guardia
             pitchBrazoDer = -1.05;
             rollBrazoDer = 0.35;
             yawBrazoDer = yawTorso - 0.48;
@@ -1021,7 +1187,6 @@ public class Motor3DArquera implements ControladorPersonaje {
             yawBrazoDer = yawTorso + 1.15 - progAnim * 2.35;
             flexionCodoDer = 0.22;
         } else if (atrapando) {
-            // Se detiene y extiende el brazo derecho para atrapar el boomerang
             pitchBrazoDer = -1.30 + Math.sin(progAnim * Math.PI) * 0.25;
             rollBrazoDer = -0.18;
             yawBrazoDer = yawTorso - 0.15;
@@ -1085,12 +1250,25 @@ public class Motor3DArquera implements ControladorPersonaje {
                     Arquera.RADIO_LLUVIA * carga, 14, new Color(255, 245, 160, 75));
         }
 
-        // 2. Flechas del ataque básico en vuelo
+        // 2. Flechas del ataque básico en vuelo (con estela dorada 3D en Trance del Viento)
         for (Arquera.FlechaBasica f : arquera.getFlechasBasicas()) {
+            Color colPunta = f.enTrance ? new Color(255, 228, 78) : aceroPunta;
+            Color colAstil = f.enTrance ? new Color(230, 182, 65) : maderaVeta;
+
             motor.construirParteArticulada(lista, f.x, f.y, f.z, f.rotY,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0.032, 0.032, 0.80, maderaVeta);
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0.032, 0.032, 0.80, colAstil);
             motor.construirParteArticulada(lista, f.x, f.y, f.z, f.rotY,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0.42, 0.065, 0.045, 0.14, aceroPunta);
+                    0, 0, 0, 0, 0, 0, 0, 0, 0.42, 0.065, 0.045, 0.14, colPunta);
+
+            if (f.enTrance) {
+                construirCajaSuave(lista, f.x, f.y, f.z, f.rotY,
+                        0, 0, 0, 0, 0, 0, 0, 0, -0.78, 0.062, 0.022, 0.95, new Color(255, 212, 55, 155), false);
+                if (!esPatata) {
+                    construirCajaSuave(lista, f.x, f.y, f.z, f.rotY,
+                            0, 0, 0, 0, 0, 0, 0, 0, -0.58, 0.028, 0.056, 0.72, new Color(255, 245, 155, 190), false);
+                }
+            }
+
             if (!esPatata) {
                 construirCajaSuave(lista, f.x, f.y, f.z, f.rotY,
                         0, 0, 0, 0, 0, 0, 0, 0, -0.35, 0.095, 0.018, 0.16, plumaBlanca, false);
@@ -1108,9 +1286,13 @@ public class Motor3DArquera implements ControladorPersonaje {
             for (Arquera.FlechaLluvia fl : lluvia.flechas) {
                 if (fl.impactoEnemigo) continue;
                 motor.construirParteArticulada(lista, fl.x, fl.y, fl.z, 0,
-                        0, 0, 0, 0, 0, 0, 0, 0.45, 0, 0.036, 0.85, 0.036, maderaVeta);
+                        0, 0, 0, 0, 0, 0, 0, 0.45, 0, 0.036, 0.85, 0.036, lluvia.enTrance ? new Color(230, 182, 65) : maderaVeta);
                 motor.construirParteArticulada(lista, fl.x, fl.y, fl.z, 0,
                         0, 0, 0, 0, 0, 0, 0, 0.02, 0, 0.068, 0.15, 0.068, oroBrillo);
+                if (lluvia.enTrance && !fl.tocoSuelo) {
+                    construirCajaSuave(lista, fl.x, fl.y, fl.z, 0,
+                            0, 0, 0, 0, 0, 0, 0, 1.25, 0, 0.055, 0.85, 0.055, new Color(255, 222, 75, 155), false);
+                }
                 if (!esPatata) {
                     construirCajaSuave(lista, fl.x, fl.y, fl.z, 0,
                             0, 0, 0, 0, 0, 0, 0, 0.84, 0, 0.10, 0.16, 0.02, plumaBlanca, false);
@@ -1121,13 +1303,11 @@ public class Motor3DArquera implements ControladorPersonaje {
         // 4. Boomerang girando por el coliseo
         Arquera.Boomerang b = arquera.getBoomerangActivo();
         if (b != null) {
-            // Sombra en el suelo bajo el boomerang
             motor.construirDiscoSuelo(lista, b.x, b.z, 0.42, 8, new Color(0, 0, 0, 70));
 
             Color colAla = b.regresando ? verdeBrillo : bronceDorado;
             Color colFilo = b.regresando ? new Color(135, 255, 195) : oroBrillo;
 
-            // Dos aspas en V formando el boomerang girando rápidamente
             motor.construirParteArticulada(lista, b.x, b.y, b.z, b.giroVisual,
                     0, 0, 0, 0, 0, 0.55, 0.24, 0, 0.05, 0.56, 0.06, 0.13, colAla);
             motor.construirParteArticulada(lista, b.x, b.y, b.z, b.giroVisual,
@@ -1147,6 +1327,8 @@ public class Motor3DArquera implements ControladorPersonaje {
 
     @Override
     public void dibujarHUD(Graphics2D g2, int ancho, int alto, boolean miradaFijaCamara) {
+        boolean enTrance = arquera.isTranceVientoActivo();
+
         // Panel Vida y Resistencia
         g2.setColor(new Color(0, 0, 0, 165));
         g2.fillRoundRect(20, 20, 290, 120, 12, 12);
@@ -1168,10 +1350,44 @@ public class Motor3DArquera implements ControladorPersonaje {
         int anchoRes = (int) (255 * (arquera.getResistenciaActual() / arquera.getResistenciaMaxima()));
         g2.fillRect(35, 97, anchoRes, 16);
 
+        // Panel Trance del Viento (ubicado justo entre Vida/Resistencia y el aviso de Mirada Fija)
+        g2.setColor(new Color(0, 0, 0, 175));
+        g2.fillRoundRect(20, 146, 290, 38, 10, 10);
+        if (enTrance) {
+            g2.setColor(new Color(60, 245, 160));
+            g2.drawRoundRect(20, 146, 290, 38, 10, 10);
+        } else if (arquera.isTranceVientoListo()) {
+            g2.setColor(new Color(255, 220, 80));
+            g2.drawRoundRect(20, 146, 290, 38, 10, 10);
+        }
+
+        g2.setColor(Color.DARK_GRAY);
+        g2.fillRect(32, 169, 266, 9);
+        int anchoTrance = (int) (266 * arquera.getProgresoTrance());
+        g2.setColor(enTrance
+                ? new Color(55, 245, 165)
+                : (arquera.isTranceVientoListo() ? new Color(255, 215, 70) : new Color(40, 155, 100)));
+        g2.fillRect(32, 169, anchoTrance, 9);
+
+        g2.setFont(new Font("SansSerif", Font.BOLD, 12));
+        if (enTrance) {
+            g2.setColor(new Color(125, 255, 195));
+            g2.drawString(String.format("TRANCE DEL VIENTO: %.1fs  (50%% EVA | x5 CRÍT)", arquera.getTiempoRestanteTrance()), 32, 162);
+        } else if (arquera.isTranceVientoListo()) {
+            g2.setColor(new Color(255, 232, 105));
+            g2.drawString("¡TRANCE DEL VIENTO LISTO!  [Pulsa F]", 32, 162);
+        } else {
+            g2.setColor(new Color(195, 235, 210));
+            g2.drawString("TRANCE DEL VIENTO: " + arquera.getBajasParaTrance() + " / " + Arquera.BAJAS_PARA_TRANCE + " bajas  [F]", 32, 162);
+        }
+
         // Panel derecho: Estado de Arco, Bloqueo y Boomerang
         g2.setFont(new Font("SansSerif", Font.BOLD, 14));
-        g2.setColor(arquera.isBloqueando() ? Color.CYAN : new Color(224, 182, 88));
-        g2.drawString(arquera.isBloqueando() ? "ARCO: Bloqueando (-2 HP) [Q]" : "ARCO: Listo [Q: Bloquear]", ancho - 300, 70);
+        g2.setColor(arquera.isBloqueando() ? Color.CYAN : (enTrance ? new Color(115, 255, 185) : new Color(224, 182, 88)));
+        g2.drawString(arquera.isBloqueando()
+                ? "ARCO: Bloqueando (-2 HP) [Q]"
+                : (enTrance ? "ARCO: 3 Flechas Gratis [TRANCE]" : "ARCO: Listo [Q: Bloquear]"),
+                ancho - 300, 70);
 
         Arquera.Boomerang b = arquera.getBoomerangActivo();
         if (b != null) {
@@ -1199,11 +1415,11 @@ public class Motor3DArquera implements ControladorPersonaje {
             int w = fm.stringWidth(msg);
             g2.setColor(new Color(0, 0, 0, 160));
             g2.fillRoundRect(ancho / 2 - w / 2 - 14, 14, w + 28, 30, 10, 10);
-            g2.setColor(new Color(240, 215, 120));
+            g2.setColor(enTrance ? new Color(115, 255, 190) : new Color(240, 215, 120));
             g2.drawString(msg, ancho / 2 - w / 2, 35);
         }
 
-        // Barra de carga de la lluvia de flechas (1.5s)
+        // Barra de carga de la lluvia de flechas (1.5s normal / 0.9s en Trance)
         double carga = arquera.getProgresoCarga();
         if (arquera.isCargandoAtaque() && carga > 0) {
             g2.setColor(new Color(0, 0, 0, 185));
@@ -1215,17 +1431,21 @@ public class Motor3DArquera implements ControladorPersonaje {
             g2.setFont(new Font("SansSerif", Font.BOLD, 14));
             String txtCarga = (carga >= 1.0)
                     ? (arquera.getResistenciaActual() >= Arquera.COSTE_PESADO ? "¡LLUVIA DE FLECHAS LISTA!" : "Falta resistencia (40)")
-                    : "Cargando lluvia de flechas...";
-            g2.drawString(txtCarga, ancho / 2 - 96, alto - 104);
+                    : (enTrance ? "Cargando lluvia rápida (0.9s)..." : "Cargando lluvia de flechas...");
+            FontMetrics fmC = g2.getFontMetrics();
+            g2.drawString(txtCarga, ancho / 2 - fmC.stringWidth(txtCarga) / 2, alto - 104);
         }
 
         // Barra de controles inferior
         g2.setFont(new Font("SansSerif", Font.PLAIN, 12));
-        g2.setColor(new Color(0, 0, 0, 125));
-        g2.fillRoundRect(20, alto - 44, 815, 26, 8, 8);
-        g2.setColor(Color.WHITE);
         String estadoMiradaTxt = miradaFijaCamara ? "Desbloquear Mirada" : "Fijar Mirada";
-        g2.drawString("AWSD: Mover | Clic Der.: Cámara | Ctrl Izq.: " + estadoMiradaTxt
-                + " | Clic Izq.: Flecha (1.5s Lluvia) | Q: Bloquear (-2 HP) | R: Boomerang | ESC: Menú", 32, alto - 27);
+        String txtControles = "AWSD: Mover | Clic Der.: Cámara | Ctrl Izq.: " + estadoMiradaTxt
+                + " | Clic Izq.: Flecha/Lluvia | Q: Bloq. | R: Boomerang | F: Trance | ESC: Menú";
+        FontMetrics fmCtrl = g2.getFontMetrics();
+        int wCtrl = fmCtrl.stringWidth(txtControles) + 22;
+        g2.setColor(new Color(0, 0, 0, 125));
+        g2.fillRoundRect(20, alto - 44, wCtrl, 26, 8, 8);
+        g2.setColor(Color.WHITE);
+        g2.drawString(txtControles, 31, alto - 27);
     }
 }

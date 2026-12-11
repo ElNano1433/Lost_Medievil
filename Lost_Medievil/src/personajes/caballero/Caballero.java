@@ -49,7 +49,7 @@ public class Caballero extends Personaje {
 
     public Caballero(double x, double z) {
         // 200 vida, 100 resistencia, 5.5 velocidad
-        super("Caballero", x, z, 200, 100.0, 5.5);
+        super("Caballero", x, z, 200, 100.0, 5.5); //stats
     }
 
     public int curarPorcentaje(double porcentaje) {

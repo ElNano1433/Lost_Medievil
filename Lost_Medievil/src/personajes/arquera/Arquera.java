@@ -35,6 +35,16 @@ public class Arquera extends Personaje {
     public static final int DANIO_BLOQUEO_ARCO = 2;
     private static final double REGEN_RESISTENCIA = 6.0;
 
+    // Constantes de habilidad definitiva: Trance del Viento
+    public static final int BAJAS_PARA_TRANCE = 5;
+    public static final double DURACION_TRANCE_VIENTO = 20.0;
+    public static final double BONUS_VELOCIDAD_TRANCE = 1.35; // +35%
+    public static final double TIEMPO_CARGA_PESADO_TRANCE = 0.9; // 0,9s en lugar de 1,5s
+    public static final double PROB_EVASION_TRANCE = 0.50; // 50% de evasión
+    public static final double PROB_CRITICO_BASE = 0.0314; // 3,14% inicial
+    public static final double MULTIPLICADOR_CRITICO_TRANCE = 5.0; // x5 -> 15,7%
+    public static final double ANGULO_ABANICO_TRANCE = Math.toRadians(11.0);
+
     private final Random random = new Random();
 
     // --- CLASES DE PROYECTILES ---
@@ -45,6 +55,7 @@ public class Arquera extends Personaje {
         public double rotY;
         public double distanciaRecorrida = 0.0;
         public boolean activa = true;
+        public boolean enTrance = false;
     }
 
     public static class FlechaLluvia {
@@ -60,6 +71,7 @@ public class Arquera extends Personaje {
         public double radio;
         public double tiempoVida = 0.0;
         public boolean danioAreaAplicado = false;
+        public boolean enTrance = false;
         public final List<FlechaLluvia> flechas = new ArrayList<>();
         public final Set<Entidad> enemigosDanioArea = new HashSet<>();
         public boolean activa = true;
@@ -97,6 +109,11 @@ public class Arquera extends Personaje {
     private double tiempoParadaAtrapar = 0.0;
     private double radioArenaActual = 20.0;
 
+    // Estado de Trance del Viento
+    private int bajasParaTrance = 0;
+    private boolean tranceVientoActivo = false;
+    private double tiempoRestanteTrance = 0.0;
+
     public enum TipoAnimacion { NINGUNA, DISPARO, LLUVIA, LANZAR_BOOMERANG, ATRAPAR_BOOMERANG }
     private TipoAnimacion animacionActual = TipoAnimacion.NINGUNA;
     private double tiempoAnimacion = 0.0;
@@ -116,10 +133,12 @@ public class Arquera extends Personaje {
     private final List<double[]> eventosImpactoBoomerang = new ArrayList<>();
     private boolean eventoBloqueoArco = false;
     private boolean eventoAtraparBoomerang = false;
+    private boolean eventoActivarTrance = false;
+    private boolean eventoEvasionTrance = false;
 
     public Arquera(double x, double z) {
         // 120 vida, 150 resistencia, 7.2 velocidad (más ágil que el caballero)
-        super("Arquera", x, z, 120, 150.0, 7.2);
+        super("Arquera", x, z, 120, 150.0, 7.2); //stats
     }
 
     public void setRadioArena(double radioArena) {
@@ -134,6 +153,53 @@ public class Arquera extends Personaje {
         int vidaAntes = vidaActual;
         vidaActual = Math.min(vidaMaxima, vidaActual + cantidad);
         return vidaActual - vidaAntes;
+    }
+
+    // --- HABILIDAD DEFINITIVA: TRANCE DEL VIENTO ---
+
+    public void registrarBajaEnemigo() {
+        if (!estaVivo() || tranceVientoActivo) return;
+        if (bajasParaTrance < BAJAS_PARA_TRANCE) {
+            bajasParaTrance++;
+            if (bajasParaTrance >= BAJAS_PARA_TRANCE) {
+                mostrarMensaje("¡TRANCE DEL VIENTO LISTO! [F]");
+            }
+        }
+    }
+
+    public void activarTranceViento() {
+        if (!estaVivo()) return;
+
+        if (tranceVientoActivo) {
+            mostrarMensaje(String.format("Trance del Viento activo (%.1fs)", tiempoRestanteTrance));
+            return;
+        }
+
+        if (bajasParaTrance < BAJAS_PARA_TRANCE) {
+            mostrarMensaje("Trance del Viento: " + bajasParaTrance + "/" + BAJAS_PARA_TRANCE + " bajas");
+            return;
+        }
+
+        tranceVientoActivo = true;
+        tiempoRestanteTrance = DURACION_TRANCE_VIENTO;
+        bajasParaTrance = 0;
+        eventoActivarTrance = true;
+        mostrarMensaje("¡TRANCE DEL VIENTO! (+35% Vel, 3 Flechas, 50% Evasión, Crít x5)");
+    }
+
+    private int calcularDanioArquera(int danioBase) {
+        if (!tranceVientoActivo) {
+            return calcularDanio(danioBase);
+        }
+        // Durante el Trance del Viento el crítico sube x5 (3,14% -> 15,7%)
+        if (random.nextDouble() < PROB_CRITICO_BASE * MULTIPLICADOR_CRITICO_TRANCE) {
+            return danioBase * 2;
+        }
+        return danioBase;
+    }
+
+    public double getTiempoCargaPesadoActual() {
+        return tranceVientoActivo ? TIEMPO_CARGA_PESADO_TRANCE : TIEMPO_CARGA_PESADO;
     }
 
     public void mover(double avance, double lateral, double camYaw, double deltaTiempo) {
@@ -159,16 +225,17 @@ public class Arquera extends Personaje {
                 factorVelocidad = 0.68;
             }
 
-            double velActual = velocidadMovimiento * factorVelocidad;
+            double factorTrance = tranceVientoActivo ? BONUS_VELOCIDAD_TRANCE : 1.0;
+            double velActual = velocidadMovimiento * factorVelocidad * factorTrance;
             this.x += moveX * velActual * deltaTiempo;
             this.z += moveZ * velActual * deltaTiempo;
 
             double anguloObjetivo = (bloqueando || cargandoAtaque || animacionActual != TipoAnimacion.NINGUNA)
                     ? camYaw
                     : Math.atan2(moveX, moveZ);
-            rotarSuavementeHacia(anguloObjetivo, 13.5 * deltaTiempo);
+            rotarSuavementeHacia(anguloObjetivo, 13.5 * factorTrance * deltaTiempo);
 
-            cicloCaminata += deltaTiempo * (bloqueando || cargandoAtaque ? 8.2 : 12.6);
+            cicloCaminata += deltaTiempo * (bloqueando || cargandoAtaque ? 8.2 : 12.6) * factorTrance;
             velocidadVisual = Math.min(1.0, velocidadVisual + deltaTiempo * 8.5);
         } else {
             velocidadVisual = Math.max(0.0, velocidadVisual - deltaTiempo * 8.5);
@@ -197,6 +264,13 @@ public class Arquera extends Personaje {
     public void recibirDanio(int cantidad) {
         if (cantidad <= 0) return;
 
+        // 50% de evasión ante cualquier golpe durante el Trance del Viento
+        if (tranceVientoActivo && random.nextDouble() < PROB_EVASION_TRANCE) {
+            eventoEvasionTrance = true;
+            mostrarMensaje("¡EVASIÓN DEL VIENTO!");
+            return;
+        }
+
         // Bloquea con el arco: siempre recibe 2 de daño por cada ataque bloqueado
         if (bloqueando) {
             super.recibirDanio(DANIO_BLOQUEO_ARCO);
@@ -212,12 +286,22 @@ public class Arquera extends Personaje {
     public void actualizar(double deltaTiempo) {
         tiempoIdle += deltaTiempo;
 
+        // 0. Temporizador del Trance del Viento (20s)
+        if (tranceVientoActivo) {
+            tiempoRestanteTrance -= deltaTiempo;
+            if (tiempoRestanteTrance <= 0.0) {
+                tiempoRestanteTrance = 0.0;
+                tranceVientoActivo = false;
+                mostrarMensaje("El Trance del Viento ha finalizado");
+            }
+        }
+
         // 1. Pausa obligatoria mientras atrapa el boomerang
         if (tiempoParadaAtrapar > 0.0) {
             tiempoParadaAtrapar = Math.max(0.0, tiempoParadaAtrapar - deltaTiempo);
         }
 
-        // 2. Carga del ataque pesado (1.5 segundos)
+        // 2. Carga del ataque pesado (1.5s normal / 0.9s en Trance del Viento)
         if (botonAtaquePresionado && !bloqueando && !estaAtrapandoBoomerang()) {
             tiempoCarga += deltaTiempo;
             cargandoAtaque = (tiempoCarga > 0.12);
@@ -285,7 +369,7 @@ public class Arquera extends Personaje {
             return;
         }
 
-        if (tiempoCarga >= TIEMPO_CARGA_PESADO) {
+        if (tiempoCarga >= getTiempoCargaPesadoActual()) {
             // ATAQUE PESADO: Lluvia de 8 flechas (40 resistencia)
             if (resistenciaActual >= COSTE_PESADO) {
                 resistenciaActual -= COSTE_PESADO;
@@ -296,8 +380,13 @@ public class Arquera extends Personaje {
                 mostrarMensaje("Resistencia insuficiente para Lluvia (40)");
             }
         } else {
-            // ATAQUE BÁSICO: Flecha rápida (2 resistencia, 10 daño, 12m alcance)
-            if (resistenciaActual >= COSTE_BASICO) {
+            // ATAQUE BÁSICO:
+            // En Trance del Viento: 3 flechas en abanico SIN coste de resistencia
+            // Normal: 1 flecha rápida (2 resistencia, 10 daño, 12m alcance)
+            if (tranceVientoActivo) {
+                dispararFlechaBasica(enemigos);
+                iniciarAnimacion(TipoAnimacion.DISPARO, 0.18);
+            } else if (resistenciaActual >= COSTE_BASICO) {
                 resistenciaActual -= COSTE_BASICO;
                 dispararFlechaBasica(enemigos);
                 iniciarAnimacion(TipoAnimacion.DISPARO, 0.24);
@@ -328,15 +417,31 @@ public class Arquera extends Personaje {
             }
         }
 
-        FlechaBasica f = new FlechaBasica();
+        double angBase = Math.atan2(dirX, dirZ);
+
+        if (tranceVientoActivo) {
+            crearFlechaBasica(angBase - ANGULO_ABANICO_TRANCE, true);
+            crearFlechaBasica(angBase, true);
+            crearFlechaBasica(angBase + ANGULO_ABANICO_TRANCE, true);
+        } else {
+            crearFlechaBasica(angBase, false);
+        }
+    }
+
+    private void crearFlechaBasica(double angulo, boolean enTrance) {
+        double dirX = Math.sin(angulo);
+        double dirZ = Math.cos(angulo);
         double velFlecha = 24.0;
+
+        FlechaBasica f = new FlechaBasica();
         f.x = this.x + dirX * 0.55;
         f.y = 1.32;
         f.z = this.z + dirZ * 0.55;
         f.vx = dirX * velFlecha;
         f.vy = -0.35;
         f.vz = dirZ * velFlecha;
-        f.rotY = Math.atan2(dirX, dirZ);
+        f.rotY = angulo;
+        f.enTrance = enTrance;
         flechasBasicas.add(f);
     }
 
@@ -365,9 +470,9 @@ public class Arquera extends Personaje {
                 if (e instanceof Personaje && ((Personaje) e).estaVivo()) {
                     double d = Math.hypot(f.x - e.x, f.z - e.z);
                     if (d <= e.radioColision + 0.48) {
-                        int danio = calcularDanio(DANIO_BASICO);
+                        int danio = calcularDanioArquera(DANIO_BASICO);
                         ((Personaje) e).recibirDanio(danio);
-                        eventosImpactoFlecha.add(new double[]{e.x, 1.15, e.z, 1});
+                        eventosImpactoFlecha.add(new double[]{e.x, 1.15, e.z, f.enTrance ? 2 : 1});
                         mostrarMensaje(danio > DANIO_BASICO
                                 ? "¡FLECHA CRÍTICA! (" + danio + ")"
                                 : "Flecha (" + danio + ")");
@@ -412,6 +517,7 @@ public class Arquera extends Personaje {
         lluvia.centroX = centro[0];
         lluvia.centroZ = centro[1];
         lluvia.radio = RADIO_LLUVIA;
+        lluvia.enTrance = tranceVientoActivo;
 
         // Crear exactamente 8 flechas distribuidas en la zona (1 central + 7 repartidas en el área)
         for (int i = 0; i < CANTIDAD_FLECHAS_LLUVIA; i++) {
@@ -458,7 +564,7 @@ public class Arquera extends Personaje {
                                 double d = Math.hypot(fl.x - e.x, fl.z - e.z);
                                 if (d <= e.radioColision + 0.52) {
                                     fl.impactoEnemigo = true;
-                                    int danioExtra = calcularDanio(DANIO_LLUVIA_IMPACTO);
+                                    int danioExtra = calcularDanioArquera(DANIO_LLUVIA_IMPACTO);
                                     ((Personaje) e).recibirDanio(danioExtra);
                                     eventosImpactoLluvia.add(new double[]{e.x, Math.max(0.8, fl.y), e.z, 1});
                                     mostrarMensaje(danioExtra > DANIO_LLUVIA_IMPACTO
@@ -495,7 +601,7 @@ public class Arquera extends Personaje {
                         double d = Math.hypot(e.x - lluvia.centroX, e.z - lluvia.centroZ);
                         if (d <= lluvia.radio + e.radioColision) {
                             lluvia.enemigosDanioArea.add(e);
-                            int danioZona = calcularDanio(DANIO_LLUVIA_AREA);
+                            int danioZona = calcularDanioArquera(DANIO_LLUVIA_AREA);
                             ((Personaje) e).recibirDanio(danioZona);
                             eventosImpactoLluvia.add(new double[]{e.x, 1.0, e.z, 2});
                             golpeados++;
@@ -565,7 +671,7 @@ public class Arquera extends Personaje {
         Boomerang b = boomerangActivo;
         b.giroVisual += dt * 16.5;
 
-        // Actualizar cooldown por enemigo (sin genéricos anidados)
+        // Actualizar cooldown por enemigo
         b.cooldownPorEnemigo.replaceAll((enemigo, tiempo) -> tiempo - dt);
         b.cooldownPorEnemigo.values().removeIf(tiempo -> tiempo <= 0.0);
 
@@ -630,7 +736,7 @@ public class Arquera extends Personaje {
                     && !b.cooldownPorEnemigo.containsKey(e)) {
                 double d = Math.hypot(b.x - e.x, b.z - e.z);
                 if (d <= e.radioColision + 0.85) {
-                    int danio = calcularDanio(DANIO_BOOMERANG);
+                    int danio = calcularDanioArquera(DANIO_BOOMERANG);
                     ((Personaje) e).recibirDanio(danio);
                     b.cooldownPorEnemigo.put(e, 0.55);
                     eventosImpactoBoomerang.add(new double[]{e.x, 1.20, e.z});
@@ -711,7 +817,30 @@ public class Arquera extends Personaje {
         return v;
     }
 
-    // --- GETTERS DE ESTADO, PROYECTILES Y ANIMACIÓN ---
+    public boolean consumirEventoActivarTrance() {
+        boolean v = eventoActivarTrance;
+        eventoActivarTrance = false;
+        return v;
+    }
+
+    public boolean consumirEventoEvasionTrance() {
+        boolean v = eventoEvasionTrance;
+        eventoEvasionTrance = false;
+        return v;
+    }
+
+    // --- GETTERS DE ESTADO, TRANCE, PROYECTILES Y ANIMACIÓN ---
+
+    public boolean isTranceVientoActivo() { return tranceVientoActivo; }
+    public boolean isTranceVientoListo() { return !tranceVientoActivo && bajasParaTrance >= BAJAS_PARA_TRANCE; }
+    public int getBajasParaTrance() { return bajasParaTrance; }
+    public double getTiempoRestanteTrance() { return tiempoRestanteTrance; }
+    public double getProgresoTrance() {
+        if (tranceVientoActivo) {
+            return Math.max(0.0, Math.min(1.0, tiempoRestanteTrance / DURACION_TRANCE_VIENTO));
+        }
+        return Math.min(1.0, (double) bajasParaTrance / BAJAS_PARA_TRANCE);
+    }
 
     public List<FlechaBasica> getFlechasBasicas() { return flechasBasicas; }
     public List<LluviaFlechas> getLluviasActivas() { return lluviasActivas; }
@@ -722,7 +851,7 @@ public class Arquera extends Personaje {
     public boolean isBloqueando() { return bloqueando; }
     public boolean isCargandoAtaque() { return cargandoAtaque; }
     public boolean isBotonAtaquePresionado() { return botonAtaquePresionado; }
-    public double getProgresoCarga() { return Math.min(1.0, tiempoCarga / TIEMPO_CARGA_PESADO); }
+    public double getProgresoCarga() { return Math.min(1.0, tiempoCarga / getTiempoCargaPesadoActual()); }
 
     public boolean isEstaMoviendose() { return velocidadVisual > 0.1; }
     public double getVelocidadVisual() { return velocidadVisual; }

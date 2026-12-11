@@ -108,6 +108,11 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     private boolean ctrlIzquierdoPresionado = false;
     private boolean bloqueoAltEnye = false; // [DEV-ADMIN]
 
+    // Bloqueo y centrado de ratón para cámara libre
+    private Robot robotRaton;
+    private Cursor cursorInvisible;
+    private boolean ignorandoSaltoRaton = false;
+
     // Animaciones globales, partículas y ondas de impacto
     private double tiempoGlobal = 0.0;
     private List<Particula> particulas = new ArrayList<>();
@@ -187,6 +192,25 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         addMouseListener(this);
         addMouseMotionListener(this);
         addMouseWheelListener(this);
+
+        try {
+            robotRaton = new Robot();
+        } catch (AWTException e) {
+            robotRaton = null;
+        }
+
+        BufferedImage imgCursor = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        cursorInvisible = Toolkit.getDefaultToolkit().createCustomCursor(
+                imgCursor, new Point(0, 0), "cursorInvisible");
+
+        addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                if (miradaFijaCamara) {
+                    setMiradaFija(false);
+                }
+            }
+        });
 
         coliseo = new Coliseo();
         controladorJugador = new Motor3DCaballero(this, 0, 0);
@@ -425,7 +449,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         clicDerechoMantenido = false;
         ultimoRatonX = -1;
         ultimoRatonY = -1;
-        miradaFijaCamara = false;
+        setMiradaFija(false);
         ctrlIzquierdoPresionado = false;
         bloqueoAltEnye = false; // [DEV-ADMIN]
         camYaw = 0.0;
@@ -454,6 +478,9 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
     public void detener() {
         enEjecucion = false;
         tercerHiloActivo = false;
+        if (miradaFijaCamara) {
+            setMiradaFija(false);
+        }
         if (hiloPlusUltra != null) {
             hiloPlusUltra.interrupt();
             hiloPlusUltra = null;
@@ -658,6 +685,8 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
         if (jugador.estaVivo() && miradaFijaCamara) {
             jugador.rotacionY = camYaw;
+        } else if (!jugador.estaVivo() && miradaFijaCamara) {
+            setMiradaFija(false);
         }
 
         actualizarEnemigos(dt);
@@ -2530,6 +2559,51 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         ModoAdminDev.dibujarIndicadorHUD(g2, ANCHO); // [DEV-ADMIN]
     }
 
+    private void setMiradaFija(boolean activar) {
+        this.miradaFijaCamara = activar;
+        this.ignorandoSaltoRaton = false;
+        if (activar) {
+            clicDerechoMantenido = false;
+            ultimoRatonX = -1;
+            ultimoRatonY = -1;
+            setCursor(cursorInvisible);
+            centrarRaton();
+        } else {
+            setCursor(Cursor.getDefaultCursor());
+        }
+    }
+
+    private void centrarRaton() {
+        if (robotRaton == null || !isShowing()) return;
+        try {
+            Point origenPantalla = getLocationOnScreen();
+            int centroX = origenPantalla.x + getWidth() / 2;
+            int centroY = origenPantalla.y + getHeight() / 2;
+            ignorandoSaltoRaton = true;
+            robotRaton.mouseMove(centroX, centroY);
+        } catch (IllegalComponentStateException ex) {
+            ignorandoSaltoRaton = false;
+        }
+    }
+
+    private void procesarMovimientoRatonBloqueado(MouseEvent e) {
+        if (ignorandoSaltoRaton) {
+            ignorandoSaltoRaton = false;
+            return;
+        }
+
+        int centroX = getWidth() / 2;
+        int centroY = getHeight() / 2;
+        int deltaX = e.getX() - centroX;
+        int deltaY = e.getY() - centroY;
+
+        if (deltaX != 0 || deltaY != 0) {
+            camYaw += deltaX * 0.007;
+            camPitch = Math.max(0.12, Math.min(1.05, camPitch + deltaY * 0.005));
+            centrarRaton();
+        }
+    }
+
     @Override
     public void keyPressed(KeyEvent e) {
         int code = e.getKeyCode();
@@ -2544,7 +2618,7 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
         if (code == KeyEvent.VK_CONTROL && e.getKeyLocation() == KeyEvent.KEY_LOCATION_LEFT) {
             if (!ctrlIzquierdoPresionado && jugador.estaVivo()) {
-                miradaFijaCamara = !miradaFijaCamara;
+                setMiradaFija(!miradaFijaCamara);
             }
             ctrlIzquierdoPresionado = true;
             return;
@@ -2605,9 +2679,11 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         if (SwingUtilities.isLeftMouseButton(e)) {
             controladorJugador.procesarMousePressed(e);
         } else if (SwingUtilities.isRightMouseButton(e)) {
-            clicDerechoMantenido = true;
-            ultimoRatonX = e.getX();
-            ultimoRatonY = e.getY();
+            if (!miradaFijaCamara) {
+                clicDerechoMantenido = true;
+                ultimoRatonX = e.getX();
+                ultimoRatonY = e.getY();
+            }
         }
     }
 
@@ -2624,6 +2700,11 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
 
     @Override
     public void mouseDragged(MouseEvent e) {
+        if (miradaFijaCamara) {
+            procesarMovimientoRatonBloqueado(e);
+            return;
+        }
+
         if (clicDerechoMantenido && ultimoRatonX != -1) {
             int deltaX = e.getX() - ultimoRatonX;
             int deltaY = e.getY() - ultimoRatonY;
@@ -2641,7 +2722,13 @@ public class Motor3D extends JPanel implements Runnable, KeyListener, MouseListe
         distanciaCamara = Math.max(4.5, Math.min(12.0, distanciaCamara + e.getWheelRotation() * 0.6));
     }
 
-    @Override public void mouseMoved(MouseEvent e) {}
+    @Override
+    public void mouseMoved(MouseEvent e) {
+        if (miradaFijaCamara) {
+            procesarMovimientoRatonBloqueado(e);
+        }
+    }
+
     @Override public void mouseClicked(MouseEvent e) {}
     @Override public void mouseEntered(MouseEvent e) {}
     @Override public void mouseExited(MouseEvent e) {}
