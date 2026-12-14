@@ -38,6 +38,7 @@ public class Arquera extends Personaje {
     // Constantes de habilidad definitiva: Trance del Viento
     public static final int BAJAS_PARA_TRANCE = 5;
     public static final double DURACION_TRANCE_VIENTO = 20.0;
+    public static final double DURACION_ANIM_ACTIVAR_TRANCE = 0.75;
     public static final double BONUS_VELOCIDAD_TRANCE = 1.35; // +35%
     public static final double TIEMPO_CARGA_PESADO_TRANCE = 0.9; // 0,9s en lugar de 1,5s
     public static final double PROB_EVASION_TRANCE = 0.50; // 50% de evasión
@@ -113,8 +114,12 @@ public class Arquera extends Personaje {
     private int bajasParaTrance = 0;
     private boolean tranceVientoActivo = false;
     private double tiempoRestanteTrance = 0.0;
+    private double tiempoEvasionVisual = 0.0;
+    private int ladoEvasionVisual = 1;
 
-    public enum TipoAnimacion { NINGUNA, DISPARO, LLUVIA, LANZAR_BOOMERANG, ATRAPAR_BOOMERANG }
+    public enum TipoAnimacion {
+        NINGUNA, DISPARO, LLUVIA, LANZAR_BOOMERANG, ATRAPAR_BOOMERANG, ACTIVAR_TRANCE
+    }
     private TipoAnimacion animacionActual = TipoAnimacion.NINGUNA;
     private double tiempoAnimacion = 0.0;
     private double duracionAnimacion = 0.0;
@@ -134,6 +139,7 @@ public class Arquera extends Personaje {
     private boolean eventoBloqueoArco = false;
     private boolean eventoAtraparBoomerang = false;
     private boolean eventoActivarTrance = false;
+    private boolean eventoFinTrance = false;
     private boolean eventoEvasionTrance = false;
 
     public Arquera(double x, double z) {
@@ -183,6 +189,15 @@ public class Arquera extends Personaje {
         tranceVientoActivo = true;
         tiempoRestanteTrance = DURACION_TRANCE_VIENTO;
         bajasParaTrance = 0;
+
+        // Interrumpe estados de carga o bloqueo para lucir la activación con fluidez
+        botonAtaquePresionado = false;
+        cargandoAtaque = false;
+        tiempoCarga = 0.0;
+        bloqueando = false;
+        estaAtacando = false;
+
+        iniciarAnimacion(TipoAnimacion.ACTIVAR_TRANCE, DURACION_ANIM_ACTIVAR_TRANCE);
         eventoActivarTrance = true;
         mostrarMensaje("¡TRANCE DEL VIENTO! (+35% Vel, 3 Flechas, 50% Evasión, Crít x5)");
     }
@@ -219,7 +234,9 @@ public class Arquera extends Personaje {
             }
 
             double factorVelocidad = 1.0;
-            if (bloqueando) {
+            if (animacionActual == TipoAnimacion.ACTIVAR_TRANCE) {
+                factorVelocidad = 0.55;
+            } else if (bloqueando) {
                 factorVelocidad = 0.58;
             } else if (cargandoAtaque) {
                 factorVelocidad = 0.68;
@@ -266,6 +283,8 @@ public class Arquera extends Personaje {
 
         // 50% de evasión ante cualquier golpe durante el Trance del Viento
         if (tranceVientoActivo && random.nextDouble() < PROB_EVASION_TRANCE) {
+            tiempoEvasionVisual = 0.34;
+            ladoEvasionVisual = random.nextBoolean() ? 1 : -1;
             eventoEvasionTrance = true;
             mostrarMensaje("¡EVASIÓN DEL VIENTO!");
             return;
@@ -286,12 +305,17 @@ public class Arquera extends Personaje {
     public void actualizar(double deltaTiempo) {
         tiempoIdle += deltaTiempo;
 
-        // 0. Temporizador del Trance del Viento (20s)
+        // 0. Temporizador del Trance del Viento (20s) y animación de evasión
+        if (tiempoEvasionVisual > 0.0) {
+            tiempoEvasionVisual = Math.max(0.0, tiempoEvasionVisual - deltaTiempo);
+        }
+
         if (tranceVientoActivo) {
             tiempoRestanteTrance -= deltaTiempo;
             if (tiempoRestanteTrance <= 0.0) {
                 tiempoRestanteTrance = 0.0;
                 tranceVientoActivo = false;
+                eventoFinTrance = true;
                 mostrarMensaje("El Trance del Viento ha finalizado");
             }
         }
@@ -624,7 +648,8 @@ public class Arquera extends Personaje {
 
     @Override
     public void habilidadEspecial(List<Entidad> enemigos) {
-        if (bloqueando || estaAtrapandoBoomerang()) return;
+        if (bloqueando || estaAtrapandoBoomerang()
+                || animacionActual == TipoAnimacion.ACTIVAR_TRANCE) return;
 
         // Solo puede haber un boomerang activo en todo momento
         if (boomerangActivo != null) {
@@ -823,6 +848,12 @@ public class Arquera extends Personaje {
         return v;
     }
 
+    public boolean consumirEventoFinTrance() {
+        boolean v = eventoFinTrance;
+        eventoFinTrance = false;
+        return v;
+    }
+
     public boolean consumirEventoEvasionTrance() {
         boolean v = eventoEvasionTrance;
         eventoEvasionTrance = false;
@@ -841,6 +872,11 @@ public class Arquera extends Personaje {
         }
         return Math.min(1.0, (double) bajasParaTrance / BAJAS_PARA_TRANCE);
     }
+
+    public double getIntensidadEvasionVisual() {
+        return Math.min(1.0, tiempoEvasionVisual / 0.34);
+    }
+    public int getLadoEvasionVisual() { return ladoEvasionVisual; }
 
     public List<FlechaBasica> getFlechasBasicas() { return flechasBasicas; }
     public List<LluviaFlechas> getLluviasActivas() { return lluviasActivas; }
