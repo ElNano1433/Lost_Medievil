@@ -145,12 +145,12 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
             true
         ));
         personajes.add(new InfoPersonaje(
-            "arquero",
-            "???",
-            "Próximamente",
-            "Personaje bloqueado",
-            new Color(85, 85, 95),
-            false
+            "arquera",
+            "Arquera",
+            "Arco y Agilidad",
+            "Vida: 120  |  Resistencia: 150",
+            new Color(42, 128, 70),
+            true
         ));
         personajes.add(new InfoPersonaje(
             "mago",
@@ -536,8 +536,19 @@ public class MenuInicio extends JPanel implements MouseListener, MouseMotionList
 
             g2.setColor(Color.WHITE);
             if (p.desbloqueado) {
-                g2.fillRect(cx - 4, cy - 26, 8, 44);
-                g2.fillRect(cx - 16, cy + 4, 32, 6);
+                if ("arquera".equals(p.id)) {
+                    g2.setStroke(new BasicStroke(3.2f));
+                    g2.drawArc(cx - 20, cy - 26, 30, 52, -75, 150);
+                    g2.setStroke(new BasicStroke(1.5f));
+                    g2.drawLine(cx - 4, cy - 25, cx - 4, cy + 25);
+                    g2.setStroke(new BasicStroke(2.2f));
+                    g2.drawLine(cx - 18, cy, cx + 20, cy);
+                    g2.drawLine(cx + 13, cy - 6, cx + 20, cy);
+                    g2.drawLine(cx + 13, cy + 6, cx + 20, cy);
+                } else {
+                    g2.fillRect(cx - 4, cy - 26, 8, 44);
+                    g2.fillRect(cx - 16, cy + 4, 32, 6);
+                }
             } else {
                 g2.drawRect(cx - 12, cy - 2, 24, 20);
                 g2.drawArc(cx - 8, cy - 14, 16, 20, 0, 180);
