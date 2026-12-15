@@ -2,6 +2,11 @@
 # Para añadir una versión nueva, escríbela arriba con el formato [vX.X] - Título
 # y debajo pon los cambios empezando cada línea con un guion (-).
 
+[v1.4] - Nuevo Personaje: La Arquera
+- Añadido nuevo personaje jugable: Arquera con flechas rápidas, Lluvia de Flechas, boomerang y bloqueo con arco.
+- Añadida su habilidad definitiva: Trance del Viento, que otorga disparos en abanico y mejoras de velocidad, evasión y crítico.
+- Añadidas animaciones, efectos visuales y barra de habilidad definitiva en el HUD.
+
 [v1.3] - Nuevo Fondo del Menú
 - Añadido un nuevo fondo animado en el menú principal.
 - Adaptado el fondo del menú según la calidad gráfica seleccionada para mejorar el rendimiento.
